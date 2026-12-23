@@ -96,6 +96,19 @@ async def init_mcp_tools() -> None:
     except Exception as e:
         logger.error(f"Failed to connect in-process sqlite-explorer: {e}")
 
+    # Agent factory: creating agents is sensitive -> registered untrusted so
+    # every call goes through the user-approval flow.
+    from app.mcp_servers.agent_factory import mcp as agent_factory
+
+    try:
+        async with Client(agent_factory) as client:
+            mcp_tools = await client.list_tools()
+            tools = [await as_langchain_tool(t, client) for t in mcp_tools]
+        register_mcp_tools(tools, "agent_factory", trusted=False)
+        logger.info(f"MCP in-process 'agent-factory': {len(tools)} tools (approval required)")
+    except Exception as e:
+        logger.error(f"Failed to connect in-process agent-factory: {e}")
+
     # 2. External servers from mcp_servers.json: every call needs approval
     for name, cfg in _load_external_config().items():
         try:
