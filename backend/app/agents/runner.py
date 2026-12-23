@@ -105,11 +105,13 @@ async def run_agent_stream(
         ]
 
         budget = 0
+        tools_tokens = 0
         if context_window:
+            tools_tokens = estimate_tool_schemas_tokens(tools)
             budget = compute_budget(
                 context_window,
                 system_prompt=system_prompt,
-                tool_schemas_tokens=estimate_tool_schemas_tokens(tools),
+                tool_schemas_tokens=tools_tokens,
             )
 
         for _ in range(MAX_TOOL_ITERATIONS):
@@ -127,17 +129,21 @@ async def run_agent_stream(
                         ),
                     }
                     return
+
+            messages = system_messages + conversation
+
+            if context_window:
+                # Estimate the FULL prompt (system + tools + conversation) so the
+                # "before" figure is comparable to the real "after" input_tokens.
                 yield {
                     "type": "usage",
                     "phase": "before",
                     "context_window": context_window,
                     "budget": budget,
-                    "estimated_input_tokens": messages_tokens(conversation),
+                    "estimated_input_tokens": messages_tokens(messages) + tools_tokens,
                     "dropped_turns": truncated["dropped_turns"],
                     "shortened_tools": truncated["shortened_tools"],
                 }
-
-            messages = system_messages + conversation
 
             answer = ""
             splitter = ThinkSplitter()
