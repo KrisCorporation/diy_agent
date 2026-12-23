@@ -29,7 +29,7 @@ function Chat() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [modelsData, setModelsData] = useState<ModelsResponse | null>(null);
   const [input, setInput] = useState("");
-  const [agentChoice, setAgentChoice] = useState("");
+  const [agentChoice, setAgentChoice] = useState("auto"); // "auto" = router picks the agent
   // "provider:model" picked by hand; "" = use the agent's
   const [modelChoice, setModelChoice] = useState("");
   const [thinking, setThinking] = useState(false);
@@ -58,10 +58,13 @@ function Chat() {
   }, []);
 
   const conversation = conversations.find((c) => c.id === chat.conversationId);
-  // An existing conversation keeps its agent
+  // New chat: "auto" lets the router pick the agent; an existing chat keeps its agent
+  const isAuto = !conversation && agentChoice === "auto";
   const agentId = conversation
     ? String(conversation.agent_id)
-    : agentChoice || String(agents[0]?.id ?? "");
+    : isAuto
+      ? ""
+      : agentChoice || String(agents[0]?.id ?? "");
   const agent = agents.find((a) => String(a.id) === agentId);
 
   const provider = agent?.provider || modelsData?.active_provider || "ollama";
@@ -104,7 +107,8 @@ function Chat() {
     setInput("");
     chat.send({
       message: input,
-      agent_id: agentId ? Number(agentId) : undefined,
+      agent_id: isAuto ? undefined : agentId ? Number(agentId) : undefined,
+      auto_route: isAuto,
       provider: override?.provider,
       model: override?.model,
       reasoning: thinking || undefined,
@@ -159,7 +163,7 @@ function Chat() {
             </Button>
 
             <Select
-              value={agentId}
+              value={conversation ? String(conversation.agent_id) : agentChoice}
               onValueChange={(value) => {
                 setAgentChoice(value);
                 setModelChoice("");
@@ -171,6 +175,7 @@ function Chat() {
                 <SelectValue placeholder="Agent" />
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value="auto">✨ Auto</SelectItem>
                 {agents.map((a) => (
                   <SelectItem key={a.id} value={String(a.id)}>
                     {a.name}

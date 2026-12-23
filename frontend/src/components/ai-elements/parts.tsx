@@ -374,7 +374,9 @@ function SubagentPart({
             )}
           </TraceIcon>
           <TraceTitle>
-            {running ? "Running sub-agent…" : "Ran sub-agent"}
+            {running
+              ? `Running ${part.agent_name || "sub-agent"}…`
+              : `Ran ${part.agent_name || "sub-agent"}`}
           </TraceTitle>
           {part.duration_ms != null && (
             <TraceDescription>

@@ -26,6 +26,7 @@ export type Part =
       type: "subagent";
       id: string;
       task: string;
+      agent_name?: string;
       status: "running" | "done";
       parts: Part[]; // nested trace of the sub-agent run
       result?: string;
@@ -55,13 +56,13 @@ export interface UsageInfo {
 }
 
 export type StreamEvent =
-  | { type: "conversation"; conversation_id: number }
+  | { type: "conversation"; conversation_id: number; agent_id?: number }
   | { type: "token" | "reasoning"; content: string }
   | { type: "sources"; documents: SourceDocument[] }
   | { type: "tool_call"; name: string; args: Record<string, unknown>; id: string }
   | { type: "approval_request"; approval_id: string; id: string; diff?: string }
   | { type: "tool_result"; id: string; result: string; denied: boolean }
-  | { type: "subagent_start"; subagent_id: string; task: string; id: string }
+  | { type: "subagent_start"; subagent_id: string; task: string; id: string; agent_name?: string }
   | { type: "subagent_event"; subagent_id: string; event: StreamEvent }
   | { type: "subagent_end"; subagent_id: string; result: string; duration_ms?: number }
   | ({ type: "usage" } & UsageInfo)
@@ -84,6 +85,7 @@ export interface ChatStreamRequest {
   use_rag?: boolean;
   workspace?: string;
   workspace_id?: number;
+  auto_route?: boolean;
 }
 
 export interface Conversation {

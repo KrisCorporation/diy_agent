@@ -49,6 +49,7 @@ class Parts:
                 "id": event["subagent_id"],
                 "call_id": event.get("id"),
                 "task": event.get("task", ""),
+                "agent_name": event.get("agent_name"),
                 "status": "running",
                 "parts": [],
             })
@@ -152,7 +153,10 @@ def to_history(parts: list[dict]) -> list[BaseMessage]:
             # followed by the sub-agent's result.
             calls.append({
                 "name": "delegate",
-                "args": {"task": p.get("task", "")},
+                "args": {
+                    "task": p.get("task", ""),
+                    **({"agent": p["agent_name"]} if p.get("agent_name") else {}),
+                },
                 "id": p.get("call_id") or p.get("id"),
                 "result": p.get("result", ""),
             })

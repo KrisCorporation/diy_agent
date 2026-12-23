@@ -94,5 +94,73 @@ class SubagentTest(unittest.TestCase):
         self.assertIn("read_file", runner.SUBAGENT_TOOL_NAMES)
 
 
+class TargetedDelegateTest(unittest.TestCase):
+    """delegate(agent="Name") runs the sub-task with that specialist's config."""
+
+    def test_delegate_to_named_specialist_uses_its_config(self):
+        import asyncio
+        from langchain_core.messages import SystemMessage
+
+        specialist = {
+            "CodeExpert": {
+                "system_prompt": "You are a CODE expert.",
+                "tools": ["read_file"],
+                "provider": "ollama",
+                "model": "lfm3:fast",
+                "temperature": 0.2,
+                "workspace": "",
+                "description": "code stuff",
+            }
+        }
+        # Parent delegates to CodeExpert; sub-agent answers; parent concludes.
+        llm = FakeLLM(
+            [tool_call("delegate", '{"task": "review this", "agent": "CodeExpert"}')],
+            ["code review done"],
+            ["final"],
+        )
+        events = []
+
+        async def collect():
+            with patch.object(runner, "create_chat_model", lambda **_: llm):
+                async for e in runner.run_agent_stream(
+                    "hi", "ollama", workspace=str(WORKSPACE),
+                    available_agents=specialist,
+                ):
+                    events.append(e)
+
+        asyncio.run(collect())
+
+        start = next(e for e in events if e["type"] == "subagent_start")
+        self.assertEqual(start.get("agent_name"), "CodeExpert")
+        # The sub-agent's first LLM call saw the specialist's system prompt
+        sub_call_messages = llm.seen[1]
+        self.assertIsInstance(sub_call_messages[0], SystemMessage)
+        self.assertIn("CODE expert", sub_call_messages[0].content)
+
+    def test_delegate_without_agent_uses_generic_subagent(self):
+        import asyncio
+        from langchain_core.messages import SystemMessage
+
+        llm = FakeLLM(
+            [tool_call("delegate", '{"task": "research"}')],
+            ["findings"],
+            ["final"],
+        )
+        events = []
+
+        async def collect():
+            with patch.object(runner, "create_chat_model", lambda **_: llm):
+                async for e in runner.run_agent_stream(
+                    "hi", "ollama", workspace=str(WORKSPACE),
+                ):
+                    events.append(e)
+
+        asyncio.run(collect())
+        start = next(e for e in events if e["type"] == "subagent_start")
+        self.assertIsNone(start.get("agent_name"))
+        # generic sub-agent system prompt
+        self.assertIn("sub-agent", llm.seen[1][0].content.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -87,6 +87,7 @@ async def run_agent_stream(
     workspace: str = "",
     context_window: int | None = None,
     depth: int = 0,
+    available_agents: dict[str, dict[str, Any]] | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run the agent, yielding events as they happen.
 
@@ -248,28 +249,51 @@ async def run_agent_stream(
                     subagent_id = uuid.uuid4().hex[:9]
                     task = str(call["args"].get("task", ""))
                     sub_context = str(call["args"].get("context", ""))
+                    target_name = str(call["args"].get("agent", "")).strip()
                     sub_started = time.time()
+
+                    # Target a named specialist agent, or fall back to the
+                    # generic read-only sub-agent.
+                    target = (available_agents or {}).get(target_name) if target_name else None
+                    if target:
+                        sub_system = target.get("system_prompt") or SUBAGENT_SYSTEM_PROMPT
+                        sub_tools = target.get("tools")  # None=all, []=none, list
+                        sub_provider = target.get("provider") or provider
+                        sub_model = target.get("model") or model
+                        sub_temperature = target.get("temperature", temperature)
+                        sub_workspace = target.get("workspace") or workspace
+                        sub_agent_name = target_name
+                    else:
+                        sub_system = SUBAGENT_SYSTEM_PROMPT + (
+                            f"\n\nContext:\n{sub_context}" if sub_context else ""
+                        )
+                        sub_tools = SUBAGENT_TOOL_NAMES
+                        sub_provider = provider
+                        sub_model = model
+                        sub_temperature = temperature
+                        sub_workspace = workspace
+                        sub_agent_name = target_name or None
+
                     yield {
                         "type": "subagent_start",
                         "subagent_id": subagent_id,
                         "task": task,
                         "id": call["id"],
+                        "agent_name": sub_agent_name,
                     }
                     sub_result = ""
-                    sub_system = SUBAGENT_SYSTEM_PROMPT + (
-                        f"\n\nContext:\n{sub_context}" if sub_context else ""
-                    )
                     async for ev in run_agent_stream(
                         message=task or sub_context,
-                        provider=provider,
-                        model=model,
+                        provider=sub_provider,
+                        model=sub_model,
                         system_prompt=sub_system,
-                        tool_names=SUBAGENT_TOOL_NAMES,
-                        temperature=temperature,
+                        tool_names=sub_tools,
+                        temperature=sub_temperature,
                         reasoning=reasoning,
-                        workspace=workspace,
+                        workspace=sub_workspace,
                         context_window=context_window,
                         depth=depth + 1,
+                        available_agents=available_agents,
                     ):
                         if ev["type"] == "token":
                             sub_result += ev["content"]

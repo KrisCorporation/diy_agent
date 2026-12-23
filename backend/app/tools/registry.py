@@ -144,16 +144,18 @@ def edit_file(path: str, old_text: str, new_text: str) -> str:
 
 
 @tool
-def delegate(task: str, context: str = "") -> str:
+def delegate(task: str, context: str = "", agent: str = "") -> str:
     """Delegate a focused sub-task to a sub-agent that works independently and reports back.
 
     Use this to isolate a sub-problem (research, analysis, file exploration)
-    so the main agent stays focused. The sub-agent has read-only tools and
-    cannot delegate further.
+    so the main agent stays focused. The sub-agent cannot delegate further.
 
     Args:
         task: The precise sub-task to delegate (be specific)
         context: Optional background information for the sub-agent
+        agent: Optional name of a specialist agent to handle the task (see the
+            specialist agents listed in your instructions). Leave empty for a
+            generic read-only sub-agent.
     """
     # Intercepted by the runner, which runs a nested agent loop and streams
     # the sub-agent's events. This body only runs if executed directly.

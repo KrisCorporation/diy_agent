@@ -61,6 +61,7 @@ export function applyEvent(parts: Part[], event: StreamEvent): Part[] {
           type: "subagent",
           id: event.subagent_id,
           task: event.task,
+          agent_name: event.agent_name,
           status: "running",
           parts: [],
         },
