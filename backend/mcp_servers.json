@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "_comment": "Serveurs MCP externes. Exemples ci-dessous, décommente pour activer. Les serveurs stdio sont lancés en subprocess (npx, uvx, python...). Les serveurs HTTP se connectent via leur URL.",
+
+    "filesystem": {
+      "enabled": false,
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/krunch/Documents/Projects"]
+    },
+
+    "fetch": {
+      "enabled": false,
+      "command": "uvx",
+      "args": ["mcp-server-fetch"]
+    },
+
+    "everything": {
+      "enabled": false,
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-everything"]
+    },
+
+    "_http_example": {
+      "enabled": false,
+      "url": "http://localhost:3000/mcp"
+    }
+  }
+}

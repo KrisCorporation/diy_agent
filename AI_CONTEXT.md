@@ -1,0 +1,166 @@
+# DIY Agent — Contexte projet pour assistance IA
+
+> Document destiné à une IA qui doit comprendre et faire évoluer ce projet.
+> Écrit le 2026-12-23. À mettre à jour à chaque changement structurel.
+
+---
+
+## 1. Objectif
+
+Application web locale pour dialoguer avec des agents IA (LLM locaux via Ollama, ou cloud via Mistral API). L'agent peut utiliser des outils (bash, fichiers, bases SQLite, MCP externes), avec sandbox par dossier (workspace), demandes d'approbation, mémoire RAG et streaming token par token.
+
+Public : usage personnel local, mono-utilisateur. Pas de souci de multi-tenant.
+
+---
+
+## 2. Stack et versions
+
+### Backend (`backend/`)
+- Python 3.12, FastAPI, uvicorn (--reload en dev)
+- langchain 1.7.x, langchain-core 1.9.x
+- langchain-ollama, langchain-mistralai, langchain-chroma
+- fastmcp 4.2.x (serveurs MCP in-process et client externe)
+- chromadb (RAG), sqlalchemy 2.x + SQLite
+- `langchain.mcp.as_langchain_tool` (beta) pour convertir les tools MCP
+
+### Frontend (`frontend/`)
+- Vite + React 19 + TypeScript, React Router
+- Tailwind CSS v4 (`@import "tailwindcss"` dans index.css)
+- shadcn/ui style **radix-nova** (primitives `radix-ui`, pas Base UI)
+- streamdown (markdown streaming) + shiki (coloration)
+- Composants AI Elements composés à la main dans `src/components/ai-elements/`
+
+---
+
+## 3. Architecture générale
+
+```
+Frontend (React, :5173)          Backend (FastAPI, :8000)
+        │                              │
+        │  SSE /api/chat/stream        │
+        ├─────────────────────────────▶│──▶ runner.py (boucle agent)
+        │                              │      ├── LLM (Ollama/Mistral)
+        │                              │      ├── tools/registry.py
+        │◀── events SSE ───────────────┤      ├── tools/workspace.py (sandbox)
+        │   token/reasoning/tool_call  │      ├── tools/approval.py
+        │   tool_result/sources/done   │      ├── mcp_servers/sqlite_explorer.py
+        │                              │      └── rag/engine.py (ChromaDB)
+        │                              └──▶ SQLite (data/diy_agent.db)
+```
+
+Le frontend proxy `/api` vers `localhost:8000` (configuré dans `vite.config.ts`).
+
+---
+
+## 4. Décisions d'architecture importantes
+
+### 4.1 Streaming natif, pas simulé
+Le runner (`backend/app/agents/runner.py`) utilise `llm.astream()` directement. Les events sont émis **au fur et à mesure** :
+- `chunk.content` → event `token`
+- `chunk.additional_kwargs["reasoning_content"]` → event `reasoning`
+- `chunk.tool_call_chunks` → accumulation des tool calls (args en JSON partiel)
+
+**Piège rencontré** : `astream()` + `bind_tools()` plantait avec certains modèles (qwen3:8b) sur les anciennes versions de la lib ollama. Fonctionne avec `lfm3:fast` et les versions actuelles. Ne pas réintroduire de « faux streaming » par chunking avec sleep.
+
+### 4.2 Messages en « parts » ordonnées
+Les messages assistant sont stockés en DB comme une liste JSON `parts` ordonnée :
+```json
+[
+  {"type": "reasoning", "content": "..."},
+  {"type": "tool", "name": "bash", "args": {...}, "status": "done", "result": "..."},
+  {"type": "sources", "documents": [...]},
+  {"type": "text", "content": "..."}
+]
+```
+Construites par `agents/parts.py`, qui reconstruit aussi l'historique LLM (appels d'outils compris). La réponse partielle est sauvegardée si la génération est stoppée ou échoue. `/chat/` et `/chat/stream` partagent `_run_turn`.
+
+Cela permet de restituer la trace **chronologique** exacte (raisonnement → outil → raisonnement → réponse). Le frontend accumule les events SSE dans le même ordre (`currentParts`). Ne pas revenir à des champs séparés reasoning/content/tool_calls qui perdent l'ordre.
+
+### 4.3 Workspace propagé par ContextVar
+Le dossier de travail (sandbox des tools bash/fichiers) est propagé par `ContextVar` (`backend/app/tools/workspace.py`) :
+- `set_workspace(path)` appelé au début de `run_agent_stream`
+- `get_workspace()` lu par les tools
+- Task-local asyncio → chaque conversation concurrente a son propre workspace
+- **Ne pas** ajouter le workspace en paramètre des tools (le LLM ne doit pas le voir ni le manipuler)
+
+Résolution du path effectif (`_resolve_workspace` dans `api/chat.py`) :
+1. `conversation.workspace` (override texte)
+2. `conversation.workspace_rel.path` (entité Workspace parente)
+3. `agent.workspace` (défaut agent)
+4. config globale `WORKSPACE_DIR`
+
+### 4.4 Workspaces = entités, chats dedans
+Table `workspaces` (id, name, path). `conversations.workspace_id` → FK. Un chat hérite du dossier de son workspace. Le frontend a un `WorkspaceProvider` (context React, localStorage pour l'actif) et un `WorkspaceSwitcher` dans la sidebar. C'est le modèle principal ; l'override par conversation est un usage avancé.
+
+### 4.5 Approbations outils sensibles
+`bash`, `write_file` et **tous les outils MCP externes** demandent une approbation. Le runner émet `approval_request` puis attend un `asyncio.Event` (timeout 120s). Le frontend poste la décision sur `POST /api/chat/approve/{id}`. `POST /api/tools/execute` exige `confirmed: true` pour ces mêmes outils.
+
+### 4.6 Isolation
+- `bash` passe par `tools/sandbox_exec.py` (Landlock + seccomp, stdlib seule). bubblewrap ne fonctionne pas sur la machine de dev (AppArmor). Échec d'isolation = commande non exécutée. **Ne pas** revenir à un filtrage de la commande par regex.
+- Outils fichiers : `resolve_in_workspace` (`is_relative_to` après résolution des symlinks).
+- `calculate` parcourt l'AST. **Jamais** d'`eval`.
+- `main.py` : `TrustedHostMiddleware` + refus des `Origin` étrangères.
+
+### 4.7 MCP : in-process + externes
+- `mcp_servers/sqlite_explorer.py` : serveur FastMCP in-process (6 tools read-only SQLite). Il cherche les DB dans le workspace courant (ContextVar partagé), `backend/data/`, et nulle part ailleurs.
+- `mcp_servers.json` : serveurs externes (stdio `command`+`args`, ou HTTP `url`), avec `"enabled": true/false`. Connexions gardées ouvertes dans `_clients`, fermées au shutdown.
+- Conversion via `langchain.mcp.as_langchain_tool` (officiel, beta — warning silencé).
+
+### 4.8 RAG câblé dans le chat
+Avant chaque réponse (si `use_rag`), `_retrieve_rag_context()` cherche top-3 dans ChromaDB, émet un event `sources`, et injecte le contexte dans le system prompt. Le frontend affiche un part `sources` collapsible.
+
+---
+
+## 5. Modèle de données (SQLite)
+
+- `workspaces` : id, name (unique), path, timestamps
+- `agents` : id, name, description, system_prompt, provider, model, temperature, tools (JSON), workspace (défaut), timestamps
+- `conversations` : id, agent_id (FK), workspace_id (FK, nullable), title, workspace (override texte), timestamps
+- `messages` : id, conversation_id (FK), role, content, reasoning, tool_calls (JSON), parts (JSON ordonné), created_at
+
+Le schéma est recréé par `init_db()` au startup. **En dev, supprimer `data/diy_agent.db` pour reset** (pas de migrations).
+
+---
+
+## 6. Frontend : points d'attention
+
+- **StrictMode activé** : les updaters `setState` doivent être **purs**. Un effet de bord dans un updater est double-invoqué en dev (bug rencontré : messages dupliqués au Stop). Pour lire un state dans un handler async, utiliser un `ref` (`partsRef` dans `hooks/use-chat.ts`). La sélection du modèle vide signifie « celui de l'agent » ; les valeurs `provider:model` se découpent avec `parseModelValue` (le modèle peut contenir `:`).
+- **Flexbox + scroll** : tout `ScrollArea`/`truncate` dans un conteneur flex necesita `min-h-0` / `min-w-0`, sinon ça déborde au lieu de scroller/tronquer. Bug récurrent rencontré 3 fois.
+- **shadcn CLI** : `npx shadcn@latest add <comp>` crée parfois un dossier littéral `@/` au lieu de résoudre l'alias. Après chaque ajout, vérifier et déplacer les fichiers vers `src/`.
+- Le style est **radix-nova** : utiliser `asChild` (pas `render` qui est du Base UI), pas de prop `closeOnClick`.
+- `SidebarProvider` écrit un cookie `sidebar_state` mais ne le relit pas → la lecture est faite dans `Layout.tsx` (`getInitialSidebarOpen`, défaut fermé).
+
+---
+
+## 7. Lancer / tester
+
+Tests backend : `cd backend && venv/bin/python -m unittest`.
+
+```bash
+./start.sh
+# ou
+cd backend && source venv/bin/activate && uvicorn app.main:app --reload --port 8000
+cd frontend && npm run dev
+```
+
+Modèle de test : **`lfm3:fast`** (machine sans GPU). Embeddings : `embeddinggemma:latest`.
+
+Tests rapides :
+- `curl localhost:8000/api/health`
+- `curl localhost:8000/api/tools/` (liste tools locaux + MCP)
+- Chat : « liste les fichiers du workspace », « quelle heure est-il ? »
+
+Données de démo : `backend/data/sandbox.db` (blog), `backend/workspace/` (notes.md, projects/), `samples/guide-agents-ia.md` (RAG).
+
+---
+
+## 8. Limites connues / pistes
+
+- `/proc` lisible dans la sandbox, pas de limite mémoire/CPU
+- RAG sans seuil de pertinence (les 3 premiers résultats sont toujours injectés)
+- Changer de modèle d'embedding impose de vider la collection (dimensions différentes)
+- Historique envoyé au LLM sans troncature
+- `langchain.mcp` beta
+- Pas de migrations DB (reset = supprimer le fichier)
+- Pas de tests frontend
+- Pistes : migrations Alembic, sélection des outils par agent dans l'UI

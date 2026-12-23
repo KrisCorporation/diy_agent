@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Secrets and local data
+.env
+backend/data/
+backend/workspace/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/@/
+
+# OS
+.DS_Store
+Thumbs.db

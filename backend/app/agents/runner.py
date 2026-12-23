@@ -1,0 +1,178 @@
+"""Agent loop: stream the LLM, execute its tool calls, stream again."""
+
+import json
+import uuid
+from typing import Any, AsyncGenerator
+
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+
+from app.agents.think import ThinkSplitter
+from app.llm.factory import create_chat_model
+from app.tools.approval import create_approval, wait_for_approval
+from app.tools.registry import (
+    execute_tool,
+    get_available_tools,
+    tool_requires_approval,
+)
+from app.tools.workspace import set_workspace
+
+# Max iterations to prevent infinite tool loops
+MAX_TOOL_ITERATIONS = 10
+# Max characters of a tool result sent back to the LLM
+MAX_RESULT_CHARS = 20_000
+
+
+def _collect_tool_call(pending: dict[Any, dict], chunk: dict) -> None:
+    """Accumulate one streamed tool call fragment."""
+    # index can be None with some Ollama models - use id as fallback
+    key = chunk.get("index")
+    if key is None:
+        key = chunk.get("id") or "default"
+    call = pending.setdefault(key, {"name": "", "id": "", "args": ""})
+    if chunk.get("name"):
+        call["name"] = chunk["name"]
+    if chunk.get("id"):
+        call["id"] = chunk["id"]
+    call["args"] += chunk.get("args") or ""
+
+
+def _parse_args(raw: str) -> dict:
+    try:
+        args = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+async def run_agent_stream(
+    message: str,
+    provider: str,
+    model: str = "",
+    system_prompt: str = "",
+    history: list[BaseMessage] | None = None,
+    tool_names: list[str] | None = None,
+    temperature: float = 0.7,
+    reasoning: bool | None = None,
+    workspace: str = "",
+) -> AsyncGenerator[dict[str, Any], None]:
+    """Run the agent, yielding events as they happen.
+
+    Events: token, reasoning, tool_call, approval_request, tool_result, error.
+    tool_names: None = every tool, [] = no tool.
+    """
+    try:
+        set_workspace(workspace)
+        llm = create_chat_model(
+            provider=provider,
+            model=model or None,
+            temperature=temperature,
+            streaming=True,
+            reasoning=reasoning,
+        )
+
+        tools = get_available_tools()
+        if tool_names is not None:
+            tools = [t for t in tools if t.name in tool_names]
+        allowed = {t.name for t in tools}
+        if tools:
+            llm = llm.bind_tools(tools)
+
+        messages: list[BaseMessage] = []
+        if system_prompt:
+            messages.append(SystemMessage(content=system_prompt))
+        messages.extend(history or [])
+        messages.append(HumanMessage(content=message))
+
+        for _ in range(MAX_TOOL_ITERATIONS):
+            answer = ""
+            splitter = ThinkSplitter()
+            pending: dict[Any, dict] = {}
+
+            async for chunk in llm.astream(messages):
+                native = chunk.additional_kwargs.get("reasoning_content")
+                if native:
+                    yield {"type": "reasoning", "content": native}
+
+                if chunk.content:
+                    for kind, text in splitter.feed(chunk.content):
+                        if kind == "token":
+                            answer += text
+                        yield {"type": kind, "content": text}
+
+                for fragment in getattr(chunk, "tool_call_chunks", None) or []:
+                    _collect_tool_call(pending, fragment)
+
+            for kind, text in splitter.flush():
+                if kind == "token":
+                    answer += text
+                yield {"type": kind, "content": text}
+
+            tool_calls = [
+                {
+                    "name": c["name"],
+                    "args": _parse_args(c["args"]),
+                    "id": c["id"] or uuid.uuid4().hex[:9],
+                }
+                for c in pending.values()
+                if c["name"]
+            ]
+            if not tool_calls:
+                return
+
+            messages.append(AIMessage(content=answer, tool_calls=tool_calls))
+
+            for call in tool_calls:
+                yield {"type": "tool_call", **call}
+                denied = False
+
+                if call["name"] not in allowed:
+                    # The model may invent a call to a disabled tool
+                    result: Any = f"Error: tool not available: {call['name']}"
+                else:
+                    if tool_requires_approval(call["name"]):
+                        approval = create_approval(
+                            tool_name=call["name"],
+                            args=call["args"],
+                            tool_call_id=call["id"],
+                        )
+                        yield {
+                            "type": "approval_request",
+                            "approval_id": approval.id,
+                            **call,
+                        }
+                        denied = not await wait_for_approval(approval)
+
+                    if denied:
+                        result = "Denied by user"
+                    else:
+                        try:
+                            result = await execute_tool(call["name"], call["args"])
+                        except Exception as e:
+                            result = f"Error executing tool: {e}"
+
+                if isinstance(result, (dict, list)):
+                    result = json.dumps(result, default=str)
+                result = str(result)[:MAX_RESULT_CHARS]
+
+                yield {
+                    "type": "tool_result",
+                    "name": call["name"],
+                    "result": result,
+                    "id": call["id"],
+                    "denied": denied,
+                }
+                messages.append(ToolMessage(content=result, tool_call_id=call["id"]))
+
+        yield {
+            "type": "token",
+            "content": f"\n\n_Stopped after {MAX_TOOL_ITERATIONS} tool iterations._",
+        }
+
+    except Exception as e:
+        yield {"type": "error", "message": str(e)}
