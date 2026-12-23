@@ -57,6 +57,7 @@ export interface UsageInfo {
 
 export type StreamEvent =
   | { type: "conversation"; conversation_id: number; agent_id?: number }
+  | { type: "agent_routed"; agent_id: number; agent_name: string }
   | { type: "token" | "reasoning"; content: string }
   | { type: "sources"; documents: SourceDocument[] }
   | { type: "tool_call"; name: string; args: Record<string, unknown>; id: string }

@@ -21,6 +21,8 @@ export function useChat(onConversationsChanged: () => void) {
   const [isLoading, setIsLoading] = useState(false);
   // Latest context-window usage reported by the server (SSE "usage" events)
   const [usage, setUsage] = useState<UsageInfo | null>(null);
+  // Set when the router hands the turn to a different specialist agent
+  const [routedAgent, setRoutedAgent] = useState<string | null>(null);
   // Read by async handlers, which would otherwise see a stale state
   const partsRef = useRef<Part[]>([]);
   // The running stream. Once replaced, its events are ignored.
@@ -89,6 +91,7 @@ export function useChat(onConversationsChanged: () => void) {
     setParts([]);
     setIsLoading(true);
     setUsage(null);
+    setRoutedAgent(null);
 
     try {
       await api.chat.stream(
@@ -100,6 +103,8 @@ export function useChat(onConversationsChanged: () => void) {
             onConversationsChanged();
           } else if (event.type === "usage") {
             setUsage(event);
+          } else if (event.type === "agent_routed") {
+            setRoutedAgent(event.agent_name);
           } else if (event.type === "done") {
             finish(
               assistantMessage({
@@ -152,5 +157,5 @@ export function useChat(onConversationsChanged: () => void) {
     }
   };
 
-  return { messages, conversationId, currentParts, isLoading, usage, open, reset, send, stop, decide };
+  return { messages, conversationId, currentParts, isLoading, usage, routedAgent, open, reset, send, stop, decide };
 }

@@ -250,18 +250,44 @@ def _resolve_workspace(conversation: Conversation) -> str:
     return conversation.agent.workspace or ""
 
 
-def _start_turn(db: Session, request: ChatRequest) -> tuple[int, int, dict[str, Any]]:
-    """Store the user message and prepare the arguments of the agent run.
+def _delegation_directive(specialists: list[Agent]) -> str:
+    """Build a strong, directive delegation prompt with a few-shot example.
 
-    Returns (conversation_id, agent_id, run_args). agent_id is kept out of
-    run_args because run_args is splatted into run_agent_stream(**run_args).
+    Small models rarely call an optional tool unless told very explicitly, so
+    the rule is imperative and shown with a concrete tool-call example.
     """
-    conversation = _get_or_create_conversation(db, request)
-    # Load history BEFORE saving the new user message
-    history = _load_history(db, conversation.id)
-    _save_message(conversation.id, role="user", content=request.message)
+    lines = "\n".join(f"- {a.name}: {a.description}" for a in specialists)
+    example = specialists[0].name
+    return f"""
+## DELEGATION — follow these rules strictly
+You can hand work to specialist agents via the `delegate` tool.
 
-    agent = conversation.agent
+RULES:
+1. If the user's request clearly falls within a specialist's domain, you MUST call `delegate` with `agent="<name>"` and a precise `task` BEFORE answering. Do not answer that request from your own knowledge.
+2. If it matches no specialist's domain, answer directly yourself.
+3. After the specialist reports back, relay its result to the user.
+
+Specialists:
+{lines}
+
+Example (note the exact tool call):
+User: "<a request matching {example}'s domain>"
+Assistant: delegate(agent="{example}", task="<the request>")
+"""
+
+
+def _build_run_args(
+    db: Session,
+    conversation: Conversation,
+    agent: Agent,
+    request: ChatRequest,
+    history: list[BaseMessage],
+) -> dict[str, Any]:
+    """Build run_agent_stream kwargs for a given agent within a conversation.
+
+    Extracted so the router can rebuild the config when it hands a turn to a
+    different (specialist) agent mid-conversation.
+    """
     settings = get_settings()
     provider = request.provider or agent.provider or settings.llm_provider
     # The agent's model only makes sense with the agent's provider
@@ -304,15 +330,9 @@ def _start_turn(db: Session, request: ChatRequest) -> tuple[int, int, dict[str, 
     }
     system_prompt = agent.system_prompt or DEFAULT_PROMPT
     if specialists:
-        lines = "\n".join(f"- {a.name}: {a.description}" for a in specialists)
-        system_prompt += (
-            "\n\n## Specialist agents\n"
-            "You can delegate a sub-task to one of these specialists with the "
-            "delegate tool, setting its `agent` parameter to the agent's name:\n"
-            f"{lines}"
-        )
+        system_prompt += _delegation_directive(specialists)
 
-    return conversation.id, agent.id, {
+    return {
         "message": request.message,
         "provider": provider,
         "model": model,
@@ -327,11 +347,28 @@ def _start_turn(db: Session, request: ChatRequest) -> tuple[int, int, dict[str, 
     }
 
 
+def _start_turn(db: Session, request: ChatRequest) -> tuple[int, int, dict[str, Any]]:
+    """Store the user message and prepare the arguments of the agent run.
+
+    Returns (conversation_id, agent_id, run_args). agent_id is kept out of
+    run_args because run_args is splatted into run_agent_stream(**run_args).
+    """
+    conversation = _get_or_create_conversation(db, request)
+    # Load history BEFORE saving the new user message
+    history = _load_history(db, conversation.id)
+    _save_message(conversation.id, role="user", content=request.message)
+
+    agent = conversation.agent
+    run_args = _build_run_args(db, conversation, agent, request, history)
+    return conversation.id, agent.id, run_args
+
+
 async def _run_turn(
     conversation_id: int,
     run_args: dict[str, Any],
     use_rag: bool,
     agent_id: int | None = None,
+    routed_name: str | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run one turn, yielding events and persisting the answer.
 
@@ -361,6 +398,12 @@ async def _run_turn(
             "conversation_id": conversation_id,
             "agent_id": agent_id,
         }
+        if routed_name:
+            yield {
+                "type": "agent_routed",
+                "agent_id": agent_id,
+                "agent_name": routed_name,
+            }
 
         if use_rag:
             sources, context = await asyncio.to_thread(
@@ -403,14 +446,46 @@ async def _apply_auto_route(db: Session, request: ChatRequest) -> None:
             request.agent_id = chosen
 
 
+async def _route_existing(
+    db: Session,
+    request: ChatRequest,
+    conversation_id: int,
+    agent_id: int,
+    run_args: dict[str, Any],
+) -> tuple[int, dict[str, Any], str | None]:
+    """Per-message routing for an existing conversation when auto_route is on.
+
+    Small local models don't reliably self-delegate, so the router (which
+    classifies well) deterministically picks the best agent for each message.
+    Returns (agent_id, run_args, routed_name); routed_name is set when the turn
+    was handed to a different specialist.
+    """
+    if not (request.auto_route and request.conversation_id):
+        return agent_id, run_args, None
+    routed_id = await route_to_agent(db, request.message)
+    if not routed_id or routed_id == agent_id:
+        return agent_id, run_args, None
+    conversation = db.get(Conversation, conversation_id)
+    routed_agent = db.get(Agent, routed_id)
+    if not conversation or not routed_agent:
+        return agent_id, run_args, None
+    new_args = _build_run_args(db, conversation, routed_agent, request, run_args["history"])
+    return routed_id, new_args, routed_agent.name
+
+
 @router.post("/stream")
 async def chat_stream(request: ChatRequest, db: Session = Depends(get_db)):
     """Stream chat response using SSE, with tool calling support."""
     await _apply_auto_route(db, request)
     conversation_id, agent_id, run_args = _start_turn(db, request)
+    agent_id, run_args, routed_name = await _route_existing(
+        db, request, conversation_id, agent_id, run_args
+    )
 
     async def sse() -> AsyncGenerator[str, None]:
-        async for event in _run_turn(conversation_id, run_args, request.use_rag, agent_id):
+        async for event in _run_turn(
+            conversation_id, run_args, request.use_rag, agent_id, routed_name
+        ):
             yield f"data: {json.dumps(event, default=str)}\n\n"
 
     return StreamingResponse(
@@ -429,9 +504,14 @@ async def chat(request: ChatRequest, db: Session = Depends(get_db)):
     """Non-streaming chat. Tools needing approval are denied after the timeout."""
     await _apply_auto_route(db, request)
     conversation_id, agent_id, run_args = _start_turn(db, request)
+    agent_id, run_args, routed_name = await _route_existing(
+        db, request, conversation_id, agent_id, run_args
+    )
 
     done: dict[str, Any] = {}
-    async for event in _run_turn(conversation_id, run_args, request.use_rag, agent_id):
+    async for event in _run_turn(
+        conversation_id, run_args, request.use_rag, agent_id, routed_name
+    ):
         if event["type"] == "error":
             raise HTTPException(status_code=500, detail=event["message"])
         if event["type"] == "done":

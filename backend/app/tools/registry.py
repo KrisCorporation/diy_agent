@@ -147,6 +147,10 @@ def edit_file(path: str, old_text: str, new_text: str) -> str:
 def delegate(task: str, context: str = "", agent: str = "") -> str:
     """Delegate a focused sub-task to a sub-agent that works independently and reports back.
 
+    IMPORTANT: when the user's request matches a specialist agent's domain
+    (listed in your instructions), you MUST call this tool with that
+    specialist's name in `agent` BEFORE answering, instead of answering yourself.
+
     Use this to isolate a sub-problem (research, analysis, file exploration)
     so the main agent stays focused. The sub-agent cannot delegate further.
 

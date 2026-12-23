@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Bot, FolderOpen } from "lucide-react";
+import { Bot, FolderOpen, Sparkles } from "lucide-react";
 import { api, type Agent, type Conversation, type ModelsResponse } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,6 +16,7 @@ import { WorkspaceDialog } from "@/components/chat/workspace-dialog";
 import { useChat } from "@/hooks/use-chat";
 import { parseModelValue } from "@/lib/model";
 import { useWorkspaces } from "@/lib/workspace-context";
+import { cn } from "@/lib/utils";
 
 /** Remounted on workspace change: the view resets and any stream is stopped. */
 export function ChatPage() {
@@ -29,7 +30,8 @@ function Chat() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [modelsData, setModelsData] = useState<ModelsResponse | null>(null);
   const [input, setInput] = useState("");
-  const [agentChoice, setAgentChoice] = useState("auto"); // "auto" = router picks the agent
+  const [agentChoice, setAgentChoice] = useState(""); // manual pin (used when autoRoute is off)
+  const [autoRoute, setAutoRoute] = useState(true); // router picks the best agent per message
   // "provider:model" picked by hand; "" = use the agent's
   const [modelChoice, setModelChoice] = useState("");
   const [thinking, setThinking] = useState(false);
@@ -58,13 +60,10 @@ function Chat() {
   }, []);
 
   const conversation = conversations.find((c) => c.id === chat.conversationId);
-  // New chat: "auto" lets the router pick the agent; an existing chat keeps its agent
-  const isAuto = !conversation && agentChoice === "auto";
+  // When autoRoute is on the router decides; otherwise the pinned/first agent answers
   const agentId = conversation
     ? String(conversation.agent_id)
-    : isAuto
-      ? ""
-      : agentChoice || String(agents[0]?.id ?? "");
+    : agentChoice || String(agents[0]?.id ?? "");
   const agent = agents.find((a) => String(a.id) === agentId);
 
   const provider = agent?.provider || modelsData?.active_provider || "ollama";
@@ -107,8 +106,8 @@ function Chat() {
     setInput("");
     chat.send({
       message: input,
-      agent_id: isAuto ? undefined : agentId ? Number(agentId) : undefined,
-      auto_route: isAuto,
+      agent_id: autoRoute ? undefined : agentId ? Number(agentId) : undefined,
+      auto_route: autoRoute,
       provider: override?.provider,
       model: override?.model,
       reasoning: thinking || undefined,
@@ -162,20 +161,33 @@ function Chat() {
               </span>
             </Button>
 
+            {/* Auto-router toggle: when on, the router picks the best agent per message */}
+            <Button
+              variant={autoRoute ? "secondary" : "ghost"}
+              size="sm"
+              className={cn("h-8 gap-1.5 text-xs", autoRoute && "text-violet-600 dark:text-violet-400")}
+              onClick={() => setAutoRoute(!autoRoute)}
+              aria-pressed={autoRoute}
+              title="Routeur automatique : choisit le meilleur agent à chaque message"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Auto</span>
+            </Button>
+
             <Select
-              value={conversation ? String(conversation.agent_id) : agentChoice}
+              value={agentId}
               onValueChange={(value) => {
                 setAgentChoice(value);
                 setModelChoice("");
+                setAutoRoute(false); // picking an agent manually disables auto-routing
               }}
-              disabled={chat.conversationId !== null}
+              disabled={autoRoute || chat.conversationId !== null}
             >
               <SelectTrigger className="w-32 h-8 text-xs">
                 <Bot className="h-3.5 w-3.5 mr-1.5" />
                 <SelectValue placeholder="Agent" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="auto">✨ Auto</SelectItem>
                 {agents.map((a) => (
                   <SelectItem key={a.id} value={String(a.id)}>
                     {a.name}
@@ -185,6 +197,17 @@ function Chat() {
             </Select>
           </div>
         </div>
+
+        {chat.routedAgent && (
+          <div className="mx-auto mt-3 max-w-3xl px-4">
+            <div className="flex items-center gap-2 rounded-md border border-violet-500/30 bg-violet-500/5 px-3 py-2 text-xs text-violet-700 dark:text-violet-300">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                Routeur : cette demande a été confiée à l'agent <strong>{chat.routedAgent}</strong>
+              </span>
+            </div>
+          </div>
+        )}
 
         <MessageList
           messages={chat.messages}
