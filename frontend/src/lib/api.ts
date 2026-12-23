@@ -20,6 +20,7 @@ export type Part =
       status: "running" | "done" | "denied" | "awaiting_approval";
       result?: string;
       approval_id?: string;
+      diff?: string;
     };
 
 export interface Message {
@@ -49,7 +50,7 @@ export type StreamEvent =
   | { type: "token" | "reasoning"; content: string }
   | { type: "sources"; documents: SourceDocument[] }
   | { type: "tool_call"; name: string; args: Record<string, unknown>; id: string }
-  | { type: "approval_request"; approval_id: string; id: string }
+  | { type: "approval_request"; approval_id: string; id: string; diff?: string }
   | { type: "tool_result"; id: string; result: string; denied: boolean }
   | ({ type: "usage" } & UsageInfo)
   | {

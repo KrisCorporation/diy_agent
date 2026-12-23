@@ -27,6 +27,9 @@ class PendingApproval:
     event: asyncio.Event = field(default_factory=asyncio.Event)
     approved: bool | None = None
     created_at: float = field(default_factory=time.time)
+    # Fingerprint of the target file at preview time (file tools), used to
+    # detect a change between the preview and the approved write.
+    fingerprint: str | None = None
 
 
 # Registry of pending approvals: approval_id -> PendingApproval

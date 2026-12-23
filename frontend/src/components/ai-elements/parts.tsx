@@ -21,10 +21,28 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace"
-import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block"
+import { CodeBlock, CodeBlockContent, CodeBlockLine } from "@/components/ui/code-block"
 import { Button } from "@/components/ui/button"
+import { useHighlightedCode } from "@/hooks/use-highlighted-code"
 import type { Part } from "@/lib/api"
 import { cn } from "@/lib/utils"
+
+// ---------------------------------------------------------------------------
+// DiffView — a unified diff, syntax-highlighted (Shiki "diff" grammar)
+// ---------------------------------------------------------------------------
+
+function DiffView({ diff }: { diff: string }) {
+  const lines = useHighlightedCode(diff, "diff")
+  return (
+    <CodeBlock size="sm" className="mt-2">
+      <CodeBlockContent wrap className="max-h-64">
+        {lines
+          ? lines.map((line, i) => <CodeBlockLine key={i}>{line}</CodeBlockLine>)
+          : diff}
+      </CodeBlockContent>
+    </CodeBlock>
+  )
+}
 
 // ---------------------------------------------------------------------------
 // ToolPart — a single tool call in the trace
@@ -79,12 +97,18 @@ function ToolPart({
             <CodeBlockContent wrap>{command}</CodeBlockContent>
           </CodeBlock>
         )}
-        {!command && Object.keys(part.args).length > 0 && (
+        {!command && Object.keys(part.args).length > 0 && !part.diff && (
           <CodeBlock size="sm" className="mt-2">
             <CodeBlockContent wrap>
               {JSON.stringify(part.args, null, 2)}
             </CodeBlockContent>
           </CodeBlock>
+        )}
+        {part.diff && (
+          <div className="mt-2">
+            <p className="text-xs text-muted-foreground mb-1">Changements proposés</p>
+            <DiffView diff={part.diff} />
+          </div>
         )}
         <div className="mt-3 flex gap-2">
           <Button

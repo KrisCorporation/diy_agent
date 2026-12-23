@@ -56,22 +56,24 @@ Ordre conseillé : 1, 2, 3. Chaque chantier est indépendant et fait l'objet d'u
 
 ---
 
-## 3. Outil `edit_file` et diff à l'approbation
+## 3. Outil `edit_file` et diff à l'approbation — ✅ FAIT
 
 **Problème.** `write_file` réécrit tout le fichier, et l'approbation montre des arguments bruts : difficile de voir ce qui change.
 
 **Étapes**
-- [ ] `tools/registry.py` : `edit_file(path, old_text, new_text)`. `old_text` doit apparaître **exactement une fois**, sinon erreur explicite.
-- [ ] L'ajouter aux outils soumis à approbation.
-- [ ] `tools/preview.py` : calculer le diff (`difflib.unified_diff`) pour `edit_file` et `write_file`, sans rien écrire. Limiter sa taille et indiquer la troncature.
-- [ ] `runner.py` : joindre `diff` à `approval_request`. Si la modification est impossible, renvoyer l'erreur au modèle sans demander d'approbation.
-- [ ] Entre l'aperçu et l'écriture, vérifier que le fichier n'a pas changé (empreinte). Sinon, refuser.
-- [ ] `agents/parts.py`, `lib/api.ts`, `lib/parts.ts` : transporter et enregistrer le diff.
-- [ ] `ai-elements/parts.tsx` : afficher le diff coloré (Shiki gère déjà `diff`) au-dessus des boutons.
-- [ ] Page Tools : `edit_file` passe par la confirmation existante.
+- [x] `tools/registry.py` : `edit_file(path, old_text, new_text)`. `old_text` doit apparaître **exactement une fois**, sinon erreur explicite.
+- [x] L'ajouter aux outils soumis à approbation.
+- [x] `tools/preview.py` : calculer le diff (`difflib.unified_diff`) pour `edit_file` et `write_file`, sans rien écrire. Limiter sa taille et indiquer la troncature.
+- [x] `runner.py` : joindre `diff` à `approval_request`. Si la modification est impossible, renvoyer l'erreur au modèle sans demander d'approbation.
+- [x] Entre l'aperçu et l'écriture, vérifier que le fichier n'a pas changé (empreinte). Sinon, refuser.
+- [x] `agents/parts.py`, `lib/api.ts`, `lib/parts.ts` : transporter et enregistrer le diff.
+- [x] `ai-elements/parts.tsx` : afficher le diff coloré (Shiki gère déjà `diff`) au-dessus des boutons. (composant `DiffView`)
+- [x] Page Tools : `edit_file` passe par la confirmation existante. (automatique via le flag `requires_approval`)
 
 **Terminé quand**
-- [ ] Tests : texte absent, texte en double, sortie du workspace, fichier modifié entre-temps, refus qui laisse le fichier intact.
+- [x] Tests : texte absent, texte en double, sortie du workspace, fichier modifié entre-temps, refus qui laisse le fichier intact. (16 tests dans `test_edit_file.py`, dont 3 d'intégration runner)
+
+**Validation :** 56 tests OK · build frontend OK · e2e HTTP : `approval_request` porte le diff unifié, approve → fichier édité (« Bonjour le GIFAS »). Reste l'essai navigateur manuel.
 
 ---
 

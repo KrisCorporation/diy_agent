@@ -117,6 +117,33 @@ def write_file(path: str, content: str) -> str:
 
 
 @tool
+def edit_file(path: str, old_text: str, new_text: str) -> str:
+    """Replace exactly one occurrence of old_text with new_text in a workspace file. REQUIRES USER APPROVAL.
+
+    Args:
+        path: File path relative to the workspace root (e.g. 'src/main.py')
+        old_text: The text to replace — must appear exactly once in the file
+        new_text: The replacement text
+    """
+    try:
+        file_path = resolve_in_workspace(path)
+        if not file_path.is_file():
+            return f"Error: not a file: {path}"
+        content = file_path.read_text()
+        count = content.count(old_text)
+        if count == 0:
+            return f"Error: old_text not found in {path}"
+        if count > 1:
+            return f"Error: old_text appears {count} times in {path}; expected exactly one"
+        file_path.write_text(content.replace(old_text, new_text, 1))
+        return f"Edited {path}"
+    except ValueError as e:
+        return f"Blocked: {e}"
+    except Exception as e:
+        return f"Error editing file: {e}"
+
+
+@tool
 def list_files(path: str = ".", pattern: str = "*") -> str:
     """List files in the workspace directory.
 
@@ -159,12 +186,13 @@ _local_tools: list[BaseTool] = [
     bash,
     read_file,
     write_file,
+    edit_file,
     list_files,
 ]
 _mcp_tools: list[BaseTool] = []
 
 # Tools that require explicit user approval before execution
-_requires_approval: set[str] = {"bash", "write_file"}
+_requires_approval: set[str] = {"bash", "write_file", "edit_file"}
 
 
 def tool_requires_approval(name: str) -> bool:

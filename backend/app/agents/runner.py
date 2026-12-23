@@ -21,6 +21,7 @@ from app.llm.context import (
 )
 from app.llm.factory import create_chat_model
 from app.tools.approval import create_approval, wait_for_approval
+from app.tools.preview import preview_call, verify_unchanged
 from app.tools.registry import (
     execute_tool,
     get_available_tools,
@@ -193,24 +194,48 @@ async def run_agent_stream(
             for call in tool_calls:
                 yield {"type": "tool_call", **call}
                 denied = False
+                result: Any = None
+                run_tool = True
 
                 if call["name"] not in allowed:
                     # The model may invent a call to a disabled tool
-                    result: Any = f"Error: tool not available: {call['name']}"
-                else:
-                    if tool_requires_approval(call["name"]):
+                    result = f"Error: tool not available: {call['name']}"
+                    run_tool = False
+                elif tool_requires_approval(call["name"]):
+                    preview = preview_call(call["name"], call["args"])
+                    if preview and preview.get("error"):
+                        # Impossible modification: tell the model directly,
+                        # without asking for an approval.
+                        result = preview["error"]
+                        run_tool = False
+                    else:
                         approval = create_approval(
                             tool_name=call["name"],
                             args=call["args"],
                             tool_call_id=call["id"],
                         )
-                        yield {
+                        if preview:
+                            approval.fingerprint = preview.get("fingerprint")
+                        event = {
                             "type": "approval_request",
                             "approval_id": approval.id,
                             **call,
                         }
+                        if preview and preview.get("diff"):
+                            event["diff"] = preview["diff"]
+                        yield event
                         denied = not await wait_for_approval(approval)
+                        if not denied and preview and not verify_unchanged(
+                            call["name"], call["args"], approval.fingerprint
+                        ):
+                            result = (
+                                "Error: file changed between preview and approval; "
+                                "write refused"
+                            )
+                            denied = True
+                            run_tool = False
 
+                if run_tool:
                     if denied:
                         result = "Denied by user"
                     else:

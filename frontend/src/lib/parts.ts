@@ -36,6 +36,7 @@ export function applyEvent(parts: Part[], event: StreamEvent): Part[] {
       return updateTool(parts, (p) => p.id === event.id, {
         status: "awaiting_approval",
         approval_id: event.approval_id,
+        ...(event.diff ? { diff: event.diff } : {}),
       });
     case "tool_result":
       return updateTool(parts, (p) => p.id === event.id, {

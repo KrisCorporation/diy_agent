@@ -122,7 +122,15 @@ Table `workspaces` (id, name, path). `conversations.workspace_id` → FK. Un cha
 - Le runner filtre déjà : `tool_names=None` → tous, `[]` → aucun, liste → ceux-là ; un appel hors liste est refusé (« tool not available »).
 - Frontend : `ToolsField` (`components/agents/tools-field.tsx`) — mode Tous/Sélection, cases groupées par source, repère ⚠ approbation, tools indisponibles conservés et signalés.
 
-### 4.10 RAG câblé dans le chat
+### 4.10 edit_file + diff à l'approbation (chantier 3)
+- `tools/registry.py` : tool `edit_file(path, old_text, new_text)` — `old_text` doit apparaître **exactement une fois** (0 → erreur, >1 → erreur). Ajouté à `_local_tools` et `_requires_approval`.
+- `tools/preview.py` : `preview_call(name, args)` calcule le diff unifié (`difflib.unified_diff`, tronqué à 6000 car) et une **empreinte SHA256** du fichier, **sans écrire**. Retourne `{diff, fingerprint, error}` ; `error` si modification impossible. `verify_unchanged(name, args, fingerprint)` re-vérifie l'empreinte.
+- Runner : avant l'approbation d'un tool fichier, appelle `preview_call`. Si `error` → renvoie l'erreur au modèle **sans** approval_request. Sinon attache `diff` à l'event `approval_request` et stocke `fingerprint` sur le `PendingApproval`. Après approbation, `verify_unchanged` → si le fichier a changé, refuse l'écriture.
+- `agents/parts.py` : l'event `approval_request` persiste le `diff` dans le part tool.
+- Frontend : `diff` transporté dans `StreamEvent`/`Part`/`applyEvent`, affiché dans `ToolPart` via `DiffView` (Shiki langue `diff`) au-dessus des boutons Approve/Deny.
+- Page Tools : `edit_file` passe par la confirmation existante (flag `requires_approval`).
+
+### 4.11 RAG câblé dans le chat
 Avant chaque réponse (si `use_rag`), `_retrieve_rag_context()` cherche top-3 dans ChromaDB, émet un event `sources`, et injecte le contexte dans le system prompt. Le frontend affiche un part `sources` collapsible.
 
 ---

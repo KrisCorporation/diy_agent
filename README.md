@@ -48,8 +48,10 @@ Construit avec **FastAPI + LangChain** côté backend et **Vite + React + shadcn
 ### Outils (tools)
 - **Boucle agent ReAct** : LLM → tool calls → exécution → LLM → … → réponse finale
 - Tools locaux : `get_current_time`, `calculate`, `get_weather`
-- Tools **workspace sandboxés** : `bash`, `read_file`, `write_file`, `list_files`
-- **Demandes d'approbation** pour les outils sensibles (`bash`, `write_file`, tous les outils MCP externes) : le stream se met en pause, UI Approve/Deny, timeout 120s
+- Tools **workspace sandboxés** : `bash`, `read_file`, `write_file`, `edit_file`, `list_files`
+- **`edit_file(path, old_text, new_text)`** : remplacement ciblé (`old_text` doit apparaître **exactement une fois**)
+- **Demandes d'approbation** pour les outils sensibles (`bash`, `write_file`, `edit_file`, tous les outils MCP externes) : le stream se met en pause, UI Approve/Deny, timeout 120s
+- **Diff à l'approbation** : pour `edit_file`/`write_file`, un diff unifié (coloré via Shiki) est calculé **sans écrire** et affiché au-dessus des boutons ; une **empreinte** du fichier est revérifiée entre l'aperçu et l'écriture (refus si changement entre-temps) ; si la modification est impossible, l'erreur part au modèle **sans** approbation
 - Page **Tools** : exploration et test d'exécution de tous les tools (locaux + MCP)
 
 ### Workspaces

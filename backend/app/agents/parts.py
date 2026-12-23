@@ -31,9 +31,13 @@ class Parts:
                 "status": "running",
             })
         elif kind == "approval_request":
-            self._tool(event["id"]).update(
-                status="awaiting_approval", approval_id=event["approval_id"]
-            )
+            update: dict[str, Any] = {
+                "status": "awaiting_approval",
+                "approval_id": event["approval_id"],
+            }
+            if event.get("diff"):
+                update["diff"] = event["diff"]
+            self._tool(event["id"]).update(update)
         elif kind == "tool_result":
             self._tool(event["id"]).update(
                 status="denied" if event["denied"] else "done",
