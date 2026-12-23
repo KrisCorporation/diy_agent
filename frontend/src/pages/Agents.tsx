@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Bot, Plus, Pencil, Trash2, Save, X, Copy, FolderOpen } from "lucide-react";
-import { api, type Agent, type AgentCreate } from "@/lib/api";
+import { Bot, Plus, Pencil, Trash2, Save, X, Copy, FolderOpen, Wrench } from "lucide-react";
+import { api, type Agent, type AgentCreate, type Tool } from "@/lib/api";
 import { FolderBrowser } from "@/components/folder-browser";
+import { ToolsField } from "@/components/agents/tools-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -30,7 +31,7 @@ const emptyAgent: AgentCreate = {
   provider: "ollama",
   model: "",
   temperature: 0.7,
-  tools: [],
+  tools: null, // null = every tool (default for a new agent)
   workspace: "",
 };
 
@@ -40,9 +41,11 @@ export function AgentsPage() {
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
   const [formData, setFormData] = useState<AgentCreate>(emptyAgent);
   const [browseDialogOpen, setBrowseDialogOpen] = useState(false);
+  const [availableTools, setAvailableTools] = useState<Tool[]>([]);
 
   useEffect(() => {
     loadAgents();
+    api.tools.list().then((d) => setAvailableTools(d.tools)).catch(console.error);
   }, []);
 
   const loadAgents = async () => {
@@ -224,6 +227,12 @@ export function AgentsPage() {
                   </p>
                 </div>
 
+                <ToolsField
+                  value={formData.tools ?? null}
+                  onChange={(tools) => setFormData({ ...formData, tools })}
+                  availableTools={availableTools}
+                />
+
                 <div className="space-y-2">
                   <label className="text-sm font-medium">
                     Temperature: {formData.temperature}
@@ -317,6 +326,14 @@ export function AgentsPage() {
                         <span className="truncate">{agent.workspace}</span>
                       </Badge>
                     )}
+                    <Badge variant="outline" className="gap-1">
+                      <Wrench className="h-3 w-3" />
+                      {agent.tools === null
+                        ? "tous les outils"
+                        : agent.tools.length === 0
+                          ? "aucun outil"
+                          : `${agent.tools.length} outil${agent.tools.length > 1 ? "s" : ""}`}
+                    </Badge>
                   </div>
                   {agent.system_prompt && (
                     <p className="text-sm text-muted-foreground mt-3 line-clamp-2">

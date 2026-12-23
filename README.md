@@ -64,6 +64,7 @@ Construit avec **FastAPI + LangChain** côté backend et **Vite + React + shadcn
 - CRUD complet : nom, description, system prompt, provider, modèle, température, workspace par défaut
 - **Duplication** d'agent en un clic
 - Sélecteur d'agent dans le header du chat
+- **Outils par agent** : `null` = tous, `[]` = aucun, `["a","b"]` = ceux-là. Sélecteur à cases à cocher groupées par source (local/MCP) dans la page Agents, repère ⚠ sur les outils soumis à approbation, tools indisponibles (serveur MCP éteint) signalés sans être effacés. Migration unique des anciens `"[]"` vers `"null"` (PRAGMA user_version)
 
 ### Mémoire / RAG
 - **ChromaDB** + embeddings Ollama

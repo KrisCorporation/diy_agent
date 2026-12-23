@@ -65,7 +65,8 @@ class Agent(Base):
     provider: Mapped[str] = mapped_column(Text, default="ollama")
     model: Mapped[str] = mapped_column(Text, default="")
     temperature: Mapped[float] = mapped_column(default=0.7)
-    tools: Mapped[str] = mapped_column(Text, default="[]")  # JSON list of tool names
+    # JSON: "null" = every tool, "[]" = no tool, '["a","b"]' = those tools
+    tools: Mapped[str] = mapped_column(Text, default="null")
     workspace: Mapped[str] = mapped_column(Text, default="")  # Default workspace path
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -126,8 +127,31 @@ class Message(Base):
 
 
 def init_db() -> None:
-    """Initialize database tables."""
+    """Initialize database tables, then run pending migrations."""
     Base.metadata.create_all(bind=engine)
+    _migrate()
+
+
+# Migration versions, tracked via PRAGMA user_version
+_SCHEMA_VERSION = 1
+
+
+def _migrate() -> None:
+    """One-time, versioned data migrations (PRAGMA user_version as marker)."""
+    with engine.connect() as conn:
+        version = conn.exec_driver_sql("PRAGMA user_version").scalar() or 0
+
+        if version < 1:
+            # v1: agents.tools semantics change — "[]" used to mean "every tool"
+            # (via `or None`). It now means "no tool", so existing "[]" must become
+            # "null" (= every tool) or current agents would lose all their tools.
+            from sqlalchemy import text
+
+            conn.execute(
+                text("UPDATE agents SET tools = 'null' WHERE tools = '[]' OR tools IS NULL OR tools = ''")
+            )
+            conn.exec_driver_sql(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+            conn.commit()
 
 
 def get_db():

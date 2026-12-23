@@ -12,7 +12,10 @@ router = APIRouter(prefix="/api/agents", tags=["agents"])
 
 
 class AgentCreate(BaseModel):
-    """Agent creation payload."""
+    """Agent creation payload.
+
+    tools: None = every tool (default), [] = no tool, ["a","b"] = those tools.
+    """
 
     name: str
     description: str = ""
@@ -20,7 +23,7 @@ class AgentCreate(BaseModel):
     provider: str = "ollama"
     model: str = ""
     temperature: float = 0.7
-    tools: list[str] = []
+    tools: list[str] | None = None
     workspace: str = ""
 
 
@@ -47,7 +50,7 @@ class AgentResponse(BaseModel):
     provider: str
     model: str
     temperature: float
-    tools: list[str]
+    tools: list[str] | None  # None = every tool, [] = no tool
     workspace: str
     created_at: str
     updated_at: str
@@ -66,7 +69,7 @@ def agent_to_response(agent: Agent) -> dict:
         "provider": agent.provider,
         "model": agent.model,
         "temperature": agent.temperature,
-        "tools": json.loads(agent.tools) if agent.tools else [],
+        "tools": json.loads(agent.tools) if agent.tools else None,
         "workspace": agent.workspace or "",
         "created_at": agent.created_at.isoformat(),
         "updated_at": agent.updated_at.isoformat(),
@@ -133,7 +136,9 @@ async def update_agent(
         agent.model = payload.model
     if payload.temperature is not None:
         agent.temperature = payload.temperature
-    if payload.tools is not None:
+    # Distinguish "field absent" (don't change) from explicit null (= every tool)
+    # and [] (= no tool) via model_fields_set.
+    if "tools" in payload.model_fields_set:
         agent.tools = json.dumps(payload.tools)
     if payload.workspace is not None:
         agent.workspace = payload.workspace

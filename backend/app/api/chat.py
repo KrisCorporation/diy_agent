@@ -213,7 +213,8 @@ def _start_turn(db: Session, request: ChatRequest) -> tuple[int, dict[str, Any]]
     provider = request.provider or agent.provider or settings.llm_provider
     # The agent's model only makes sense with the agent's provider
     model = request.model or (agent.model if provider == agent.provider else "")
-    tools = json.loads(agent.tools or "[]") or None  # empty list = every tool
+    # tools semantics: "null" = every tool, "[]" = no tool, list = those tools
+    tools = json.loads(agent.tools or "null")
 
     # Detect the model's context window (cached). Empty model = global default.
     effective_model = model or (

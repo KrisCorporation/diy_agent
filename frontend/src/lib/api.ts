@@ -105,7 +105,7 @@ export interface Agent {
   provider: string;
   model: string;
   temperature: number;
-  tools: string[];
+  tools: string[] | null; // null = every tool, [] = no tool
   workspace: string;
   created_at: string;
   updated_at: string;
@@ -118,7 +118,7 @@ export interface AgentCreate {
   provider?: string;
   model?: string;
   temperature?: number;
-  tools?: string[];
+  tools?: string[] | null; // null = every tool, [] = no tool
   workspace?: string;
 }
 

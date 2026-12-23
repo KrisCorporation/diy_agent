@@ -114,7 +114,15 @@ Table `workspaces` (id, name, path). `conversations.workspace_id` → FK. Un cha
 - Frontend : `ContextIndicator` dans le Composer (barre de remplissage + tours écartés), état `usage` dans `useChat`.
 - `ollama_num_ctx` a un validator pydantic : `""` dans .env → `None` (sinon erreur de parsing int).
 
-### 4.9 RAG câblé dans le chat
+### 4.9 Outils par agent (chantier 2)
+- Sémantique `agents.tools` (colonne TEXT JSON) : `"null"` = tous les outils, `"[]"` = aucun, `'["a","b"]'` = ceux-là.
+- Migration v1 dans `db/database.py::_migrate` (marqueur `PRAGMA user_version`) : convertit les anciens `"[]"` (qui voulaient dire « tous » via l'ancien `or None`) en `"null"` pour ne pas faire perdre leurs outils aux agents existants. Idempotente.
+- `api/agents.py` : `tools: list[str] | None`. À la mise à jour, **`model_fields_set`** distingue champ absent (ne pas toucher) de `null` explicite (= tous). La duplication copie la valeur brute.
+- `api/chat.py::_start_turn` : `json.loads(agent.tools or "null")` (plus de `or None`).
+- Le runner filtre déjà : `tool_names=None` → tous, `[]` → aucun, liste → ceux-là ; un appel hors liste est refusé (« tool not available »).
+- Frontend : `ToolsField` (`components/agents/tools-field.tsx`) — mode Tous/Sélection, cases groupées par source, repère ⚠ approbation, tools indisponibles conservés et signalés.
+
+### 4.10 RAG câblé dans le chat
 Avant chaque réponse (si `use_rag`), `_retrieve_rag_context()` cherche top-3 dans ChromaDB, émet un event `sources`, et injecte le contexte dans le system prompt. Le frontend affiche un part `sources` collapsible.
 
 ---

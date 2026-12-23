@@ -35,22 +35,24 @@ Ordre conseillé : 1, 2, 3. Chaque chantier est indépendant et fait l'objet d'u
 
 ---
 
-## 2. Choisir les outils de chaque agent
+## 2. Choisir les outils de chaque agent — ✅ FAIT
 
 **Problème.** `agents.tools` existe en base et dans l'API, mais la page Agents ne le propose pas. Une liste vide signifie « tous les outils », donc « aucun outil » est impossible.
 
 **Décision.** `tools: null` = tous, `[]` = aucun, `["a", "b"]` = ceux-là.
 
 **Étapes**
-- [ ] `db/database.py` : convertir une seule fois les `"[]"` existants en `"null"`, avec `PRAGMA user_version` comme marqueur. Sans cela, les agents actuels perdraient tous leurs outils.
-- [ ] `api/agents.py` : `list[str] | None`. Pour la mise à jour, distinguer « champ absent » et `null` (`model_fields_set`). Adapter la duplication.
-- [ ] `api/chat.py` : retirer le `or None` de `_start_turn`.
-- [ ] `pages/Agents.tsx` : choix « Tous les outils » ou sélection par cases à cocher, groupées par source (local, MCP), avec un repère sur les outils soumis à approbation.
-- [ ] Signaler les outils enregistrés mais indisponibles (serveur MCP désactivé) sans les effacer.
+- [x] `db/database.py` : convertir une seule fois les `"[]"` existants en `"null"`, avec `PRAGMA user_version` comme marqueur. Sans cela, les agents actuels perdraient tous leurs outils.
+- [x] `api/agents.py` : `list[str] | None`. Pour la mise à jour, distinguer « champ absent » et `null` (`model_fields_set`). Adapter la duplication.
+- [x] `api/chat.py` : retirer le `or None` de `_start_turn`.
+- [x] `pages/Agents.tsx` : choix « Tous les outils » ou sélection par cases à cocher, groupées par source (local, MCP), avec un repère sur les outils soumis à approbation. (composant `ToolsField`)
+- [x] Signaler les outils enregistrés mais indisponibles (serveur MCP désactivé) sans les effacer.
 
 **Terminé quand**
-- [ ] Tests : les trois cas (`null`, `[]`, liste) et la conversion d'une ancienne base.
-- [ ] Un agent limité à `read_file` ne peut pas exécuter `bash` (le runner le refuse déjà).
+- [x] Tests : les trois cas (`null`, `[]`, liste) et la conversion d'une ancienne base. (10 tests dans `test_agent_tools.py`)
+- [x] Un agent limité à `read_file` ne peut pas exécuter `bash` (le runner le refuse déjà). (test `test_agent_limited_to_read_file_cannot_run_bash`)
+
+**Validation :** 40 tests OK · build frontend OK · lint sans erreur sur les nouveaux fichiers · test API : create défaut=null, update []/liste/null, update sans tools inchangé, duplication préserve.
 
 ---
 
