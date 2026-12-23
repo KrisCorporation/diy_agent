@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ArrowUpIcon, BookOpen, Brain, Square } from "lucide-react";
 import { ModelSelector } from "@/components/ai-elements/model-selector";
+import { ContextIndicator } from "@/components/chat/context-indicator";
+import type { UsageInfo } from "@/lib/api";
 import {
   InputGroup,
   InputGroupAddon,
@@ -23,6 +25,7 @@ export function Composer({
   onThinkingChange,
   useRag,
   onUseRagChange,
+  usage,
 }: {
   input: string;
   onInputChange: (value: string) => void;
@@ -36,6 +39,7 @@ export function Composer({
   onThinkingChange: (value: boolean) => void;
   useRag: boolean;
   onUseRagChange: (value: boolean) => void;
+  usage: UsageInfo | null;
 }) {
   const [isComposing, setIsComposing] = useState(false);
 
@@ -105,9 +109,12 @@ export function Composer({
             )}
           </InputGroupAddon>
         </InputGroup>
-        <p className="text-xs text-muted-foreground text-center mt-2">
-          Press Enter to send, Shift+Enter for new line
-        </p>
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            Press Enter to send, Shift+Enter for new line
+          </p>
+          <ContextIndicator usage={usage} />
+        </div>
       </div>
     </div>
   );

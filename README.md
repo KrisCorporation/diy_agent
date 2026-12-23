@@ -31,6 +31,15 @@ Construit avec **FastAPI + LangChain** côté backend et **Vite + React + shadcn
 - **Historique persistant** dans SQLite, filtrable par workspace
 - **MessageScroller** shadcn : auto-scroll intelligent, ancrage des questions, bouton retour en bas
 
+### Gestion du contexte
+- **Fenêtre détectée automatiquement** : `OLLAMA_NUM_CTX` (override) > `num_ctx` du Modelfile Ollama (`POST /api/show`) > 4096 par défaut, mise en cache
+- **Budget** = fenêtre − réserve réponse (25 %) − system prompt − contexte RAG − schémas des outils
+- **Troncature par tours entiers** : les plus anciens d'abord, jamais un appel d'outil séparé de son résultat ; les vieux résultats d'outil sont raccourcis avant de supprimer des tours
+- Appliquée **à chaque appel LLM** dans la boucle (les résultats d'outil s'accumulent pendant le tour)
+- **Event SSE `usage`** : estimation avant l'appel (~4 car/token) + tokens réels après (`usage_metadata`)
+- **Indicateur de remplissage** dans la barre de saisie + mention des tours écartés / résultats raccourcis
+- Message unique trop grand → erreur explicite
+
 ### Raisonnement (thinking)
 - Activation par le bouton **Thinking** dans la barre d'input
 - Extraction native LangChain : `content_blocks` / `additional_kwargs['reasoning_content']`

@@ -13,6 +13,12 @@ from langchain_core.messages import (
 )
 
 from app.agents.think import ThinkSplitter
+from app.llm.context import (
+    compute_budget,
+    estimate_tool_schemas_tokens,
+    fit_messages_to_budget,
+    messages_tokens,
+)
 from app.llm.factory import create_chat_model
 from app.tools.approval import create_approval, wait_for_approval
 from app.tools.registry import (
@@ -60,11 +66,15 @@ async def run_agent_stream(
     temperature: float = 0.7,
     reasoning: bool | None = None,
     workspace: str = "",
+    context_window: int | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run the agent, yielding events as they happen.
 
-    Events: token, reasoning, tool_call, approval_request, tool_result, error.
+    Events: token, reasoning, tool_call, approval_request, tool_result,
+    usage, error.
     tool_names: None = every tool, [] = no tool.
+    context_window: when set, the conversation is truncated to fit the model's
+    context window (whole turns, tool call/result pairs kept together).
     """
     try:
         set_workspace(workspace)
@@ -83,16 +93,55 @@ async def run_agent_stream(
         if tools:
             llm = llm.bind_tools(tools)
 
-        messages: list[BaseMessage] = []
-        if system_prompt:
-            messages.append(SystemMessage(content=system_prompt))
-        messages.extend(history or [])
-        messages.append(HumanMessage(content=message))
+        # The system message is never truncated: its tokens are already
+        # subtracted from the budget. Only conversation messages are fitted.
+        system_messages: list[BaseMessage] = (
+            [SystemMessage(content=system_prompt)] if system_prompt else []
+        )
+        conversation: list[BaseMessage] = [
+            *(history or []),
+            HumanMessage(content=message),
+        ]
+
+        budget = 0
+        if context_window:
+            budget = compute_budget(
+                context_window,
+                system_prompt=system_prompt,
+                tool_schemas_tokens=estimate_tool_schemas_tokens(tools),
+            )
 
         for _ in range(MAX_TOOL_ITERATIONS):
+            # Fit the conversation into the context budget before each call.
+            # Tool results accumulate during the turn, so this runs every loop.
+            truncated = None
+            if context_window:
+                conversation, truncated = fit_messages_to_budget(conversation, budget)
+                if truncated["oversized"]:
+                    yield {
+                        "type": "error",
+                        "message": (
+                            "Message trop grand pour la fenêtre de contexte "
+                            f"({context_window} tokens). Réduis ta demande."
+                        ),
+                    }
+                    return
+                yield {
+                    "type": "usage",
+                    "phase": "before",
+                    "context_window": context_window,
+                    "budget": budget,
+                    "estimated_input_tokens": messages_tokens(conversation),
+                    "dropped_turns": truncated["dropped_turns"],
+                    "shortened_tools": truncated["shortened_tools"],
+                }
+
+            messages = system_messages + conversation
+
             answer = ""
             splitter = ThinkSplitter()
             pending: dict[Any, dict] = {}
+            real_usage: dict[str, Any] | None = None
 
             async for chunk in llm.astream(messages):
                 native = chunk.additional_kwargs.get("reasoning_content")
@@ -108,10 +157,24 @@ async def run_agent_stream(
                 for fragment in getattr(chunk, "tool_call_chunks", None) or []:
                     _collect_tool_call(pending, fragment)
 
+                usage_meta = getattr(chunk, "usage_metadata", None)
+                if usage_meta:
+                    real_usage = usage_meta
+
             for kind, text in splitter.flush():
                 if kind == "token":
                     answer += text
                 yield {"type": kind, "content": text}
+
+            if context_window and real_usage:
+                yield {
+                    "type": "usage",
+                    "phase": "after",
+                    "context_window": context_window,
+                    "input_tokens": real_usage.get("input_tokens"),
+                    "output_tokens": real_usage.get("output_tokens"),
+                    "total_tokens": real_usage.get("total_tokens"),
+                }
 
             tool_calls = [
                 {
@@ -125,7 +188,7 @@ async def run_agent_stream(
             if not tool_calls:
                 return
 
-            messages.append(AIMessage(content=answer, tool_calls=tool_calls))
+            conversation.append(AIMessage(content=answer, tool_calls=tool_calls))
 
             for call in tool_calls:
                 yield {"type": "tool_call", **call}
@@ -167,7 +230,7 @@ async def run_agent_stream(
                     "id": call["id"],
                     "denied": denied,
                 }
-                messages.append(ToolMessage(content=result, tool_call_id=call["id"]))
+                conversation.append(ToolMessage(content=result, tool_call_id=call["id"]))
 
         yield {
             "type": "token",

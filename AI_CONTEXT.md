@@ -106,7 +106,15 @@ Table `workspaces` (id, name, path). `conversations.workspace_id` → FK. Un cha
 - `mcp_servers.json` : serveurs externes (stdio `command`+`args`, ou HTTP `url`), avec `"enabled": true/false`. Connexions gardées ouvertes dans `_clients`, fermées au shutdown.
 - Conversion via `langchain.mcp.as_langchain_tool` (officiel, beta — warning silencé).
 
-### 4.8 RAG câblé dans le chat
+### 4.8 Gestion du contexte (chantier 1)
+- `llm/context.py` : `get_context_window` (override `OLLAMA_NUM_CTX` > Modelfile `num_ctx` via `POST /api/show` > 4096, cached lru_cache), `estimate_tokens` (~4 car/token), `compute_budget` (fenêtre − 25% réserve − system − tools), `fit_messages_to_budget`.
+- `fit_messages_to_budget` groupe les messages en **tours** (un tour commence à chaque HumanMessage) : un appel d'outil et son résultat sont toujours dans le même tour, jamais séparés. Étapes : raccourcir les vieux ToolMessage → supprimer les tours les plus anciens (jamais le dernier) → flag `oversized` si le dernier tour seul dépasse.
+- Le runner sépare `system_messages` (jamais tronqué, tokens déjà soustraits du budget) et `conversation` (tronquable). Troncature **avant chaque `astream`** car les résultats d'outil s'accumulent.
+- Events SSE `usage` : `phase:"before"` (estimated_input_tokens, dropped_turns, shortened_tools) et `phase:"after"` (input/output tokens réels via `usage_metadata`).
+- Frontend : `ContextIndicator` dans le Composer (barre de remplissage + tours écartés), état `usage` dans `useChat`.
+- `ollama_num_ctx` a un validator pydantic : `""` dans .env → `None` (sinon erreur de parsing int).
+
+### 4.9 RAG câblé dans le chat
 Avant chaque réponse (si `use_rag`), `_retrieve_rag_context()` cherche top-3 dans ChromaDB, émet un event `sources`, et injecte le contexte dans le system prompt. Le frontend affiche un part `sources` collapsible.
 
 ---

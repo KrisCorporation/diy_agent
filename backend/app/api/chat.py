@@ -209,10 +209,26 @@ def _start_turn(db: Session, request: ChatRequest) -> tuple[int, dict[str, Any]]
     _save_message(conversation.id, role="user", content=request.message)
 
     agent = conversation.agent
-    provider = request.provider or agent.provider or get_settings().llm_provider
+    settings = get_settings()
+    provider = request.provider or agent.provider or settings.llm_provider
     # The agent's model only makes sense with the agent's provider
     model = request.model or (agent.model if provider == agent.provider else "")
     tools = json.loads(agent.tools or "[]") or None  # empty list = every tool
+
+    # Detect the model's context window (cached). Empty model = global default.
+    effective_model = model or (
+        settings.ollama_model if provider == "ollama" else settings.mistral_model
+    )
+    context_window = None
+    if provider == "ollama":
+        from app.llm.context import get_context_window
+
+        context_window = get_context_window(
+            provider="ollama",
+            model=effective_model,
+            base_url=settings.ollama_base_url,
+            override=settings.ollama_num_ctx,
+        )
 
     return conversation.id, {
         "message": request.message,
@@ -224,6 +240,7 @@ def _start_turn(db: Session, request: ChatRequest) -> tuple[int, dict[str, Any]]
         "temperature": agent.temperature if agent.temperature is not None else 0.7,
         "reasoning": request.reasoning,
         "workspace": request.workspace or _resolve_workspace(conversation),
+        "context_window": context_window,
     }
 
 

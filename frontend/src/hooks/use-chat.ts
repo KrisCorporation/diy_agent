@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type ChatStreamRequest, type Message, type Part } from "@/lib/api";
+import { api, type ChatStreamRequest, type Message, type Part, type UsageInfo } from "@/lib/api";
 import { partsText } from "@/components/ai-elements/parts";
 import { applyEvent, updateTool } from "@/lib/parts";
 
@@ -19,6 +19,8 @@ export function useChat(onConversationsChanged: () => void) {
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [currentParts, setCurrentParts] = useState<Part[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  // Latest context-window usage reported by the server (SSE "usage" events)
+  const [usage, setUsage] = useState<UsageInfo | null>(null);
   // Read by async handlers, which would otherwise see a stale state
   const partsRef = useRef<Part[]>([]);
   // The running stream. Once replaced, its events are ignored.
@@ -55,6 +57,7 @@ export function useChat(onConversationsChanged: () => void) {
     setConversationId(null);
     setParts([]);
     setIsLoading(false);
+    setUsage(null);
   };
 
   const open = async (id: number) => {
@@ -85,6 +88,7 @@ export function useChat(onConversationsChanged: () => void) {
     ]);
     setParts([]);
     setIsLoading(true);
+    setUsage(null);
 
     try {
       await api.chat.stream(
@@ -94,6 +98,8 @@ export function useChat(onConversationsChanged: () => void) {
           if (event.type === "conversation") {
             setConversationId(event.conversation_id);
             onConversationsChanged();
+          } else if (event.type === "usage") {
+            setUsage(event);
           } else if (event.type === "done") {
             finish(
               assistantMessage({
@@ -146,5 +152,5 @@ export function useChat(onConversationsChanged: () => void) {
     }
   };
 
-  return { messages, conversationId, currentParts, isLoading, open, reset, send, stop, decide };
+  return { messages, conversationId, currentParts, isLoading, usage, open, reset, send, stop, decide };
 }

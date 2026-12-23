@@ -202,6 +202,7 @@ function Chat() {
           onThinkingChange={setThinking}
           useRag={useRag}
           onUseRagChange={setUseRag}
+          usage={chat.usage}
         />
       </div>
 

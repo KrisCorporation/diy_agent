@@ -2,8 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -25,6 +26,16 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
     ollama_embed_model: str = "nomic-embed-text"
+    # Context window override. Empty/None = read from the model's Modelfile.
+    ollama_num_ctx: int | None = None
+
+    @field_validator("ollama_num_ctx", mode="before")
+    @classmethod
+    def _empty_num_ctx_to_none(cls, v: Any) -> Any:
+        # OLLAMA_NUM_CTX= (empty) in .env must mean "unset", not a parse error
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return v
 
     # Mistral
     mistral_api_key: str = ""

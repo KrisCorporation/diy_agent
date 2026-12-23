@@ -32,6 +32,18 @@ export interface Message {
   created_at: string;
 }
 
+export interface UsageInfo {
+  phase: "before" | "after";
+  context_window: number;
+  budget?: number;
+  estimated_input_tokens?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  dropped_turns?: number;
+  shortened_tools?: number;
+}
+
 export type StreamEvent =
   | { type: "conversation"; conversation_id: number }
   | { type: "token" | "reasoning"; content: string }
@@ -39,6 +51,7 @@ export type StreamEvent =
   | { type: "tool_call"; name: string; args: Record<string, unknown>; id: string }
   | { type: "approval_request"; approval_id: string; id: string }
   | { type: "tool_result"; id: string; result: string; denied: boolean }
+  | ({ type: "usage" } & UsageInfo)
   | {
       type: "done";
       conversation_id: number;

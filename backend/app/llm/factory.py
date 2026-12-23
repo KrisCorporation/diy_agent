@@ -31,12 +31,19 @@ def create_chat_model(
     if provider == "ollama":
         from langchain_ollama import ChatOllama
 
+        # Only pass num_ctx when explicitly configured; otherwise Ollama uses
+        # the model's Modelfile value.
+        kwargs: dict = {}
+        if settings.ollama_num_ctx:
+            kwargs["num_ctx"] = settings.ollama_num_ctx
+
         return ChatOllama(
             base_url=settings.ollama_base_url,
             model=model or settings.ollama_model,
             temperature=temperature,
             streaming=streaming,
             reasoning=reasoning,
+            **kwargs,
         )
 
     elif provider == "mistral":
