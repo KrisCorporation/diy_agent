@@ -131,7 +131,7 @@ Table `workspaces` (id, name, path). `conversations.workspace_id` → FK. Un cha
 - Page Tools : `edit_file` passe par la confirmation existante (flag `requires_approval`).
 
 ### 4.11 Température
-`agents.temperature` est nullable : `null` = celle du modèle (Modelfile), valeur par défaut des nouveaux agents. La factory ne passe `temperature` que si elle est définie. Migration v2 (`_allow_null_temperature`) : les agents existants gardent leur valeur.
+`agents.temperature` est nullable : `null` = celle du modèle (Modelfile), valeur par défaut des nouveaux agents. La factory garantit que `null` omet la clé `temperature` des paramètres de requête, y compris avec `ChatMistralAI` dont le constructeur impose un défaut 0.7. Migration v2 (`_allow_null_temperature`) : les agents existants gardent leur valeur.
 
 ### 4.12 Sous-agents / délégation
 - Outil `delegate(task, context)` enregistré dans `tools/registry.py` (pour que le LLM le voie), mais **intercepté par le runner** (jamais exécuté via `execute_tool`).

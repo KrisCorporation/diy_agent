@@ -29,7 +29,7 @@ Ordre conseillé : 1, 2, 3. Chaque chantier est indépendant et fait l'objet d'u
 - [x] Tests : une longue conversation tient dans le budget, le dernier message est toujours présent, aucune paire appel/résultat n'est cassée. (13 tests unitaires + test e2e : 6 tours → 1 écarté, l'agent répond « cinq questions »)
 - [x] Un message unique trop grand donne une erreur claire. (flag `oversized` → event `error` SSE)
 
-**Validation :** `venv/bin/python -m unittest` → 30 tests OK · `npm run build` OK · lint sans erreur · test e2e runner avec `context_window=2000` : event `usage before` (dropped=1) puis `usage after` (tokens réels). Reste l'essai navigateur manuel.
+**Validation :** `venv/bin/python -m unittest` → 30 tests OK · `npm run build` OK · lint sans erreur · test e2e runner avec `context_window=2000` : event `usage before` (dropped=1) puis `usage after` (tokens réels).
 
 **Hors périmètre.** Résumer les anciens tours : coûteux sur CPU, à réévaluer ensuite.
 
@@ -73,10 +73,31 @@ Ordre conseillé : 1, 2, 3. Chaque chantier est indépendant et fait l'objet d'u
 **Terminé quand**
 - [x] Tests : texte absent, texte en double, sortie du workspace, fichier modifié entre-temps, refus qui laisse le fichier intact. (16 tests dans `test_edit_file.py`, dont 3 d'intégration runner)
 
-**Validation :** 56 tests OK · build frontend OK · e2e HTTP : `approval_request` porte le diff unifié, approve → fichier édité (« Bonjour le GIFAS »). Reste l'essai navigateur manuel.
+**Validation :** 56 tests OK · build frontend OK · e2e HTTP : `approval_request` porte le diff unifié, approve → fichier édité (« Bonjour le GIFAS »).
 
 ---
 
 ## À vérifier au passage
 
-- [ ] La température de l'agent (0.7 par défaut) remplace celle du Modelfile (0.1 pour `lfm3:fast`). Envisager « vide = celle du modèle », ce qui peut améliorer les appels d'outils.
+- [x] La température de l'agent (0.7 par défaut) remplaçait celle du Modelfile (0.1 pour `lfm3:fast`). Vide = celle du modèle, par défaut pour les nouveaux agents ; les agents existants gardent leur valeur (migration v2). Effet sur les appels d'outils non mesuré.
+
+---
+
+## Revue des chantiers 1 à 3 — ✅ corrigé
+
+- [x] Diff illisible sans retour à la ligne final.
+- [x] `write_file` sur un binaire ou argument mal typé : le tour s'arrêtait sur une exception.
+- [x] `edit_file` convertissait un fichier CRLF en LF sans le montrer.
+- [x] Une correspondance LF exacte était refusée dans un fichier à fins de ligne mixtes.
+- [x] Mistral appliquait tout de même 0.7 quand « celle du modèle » était choisi.
+- [x] Un résultat d'outil du tour courant était toujours réduit à 500 caractères : ni la place disponible ni un très petit budget n'étaient respectés.
+- [x] Fenêtre bloquée à 4096 si Ollama était injoignable au premier appel.
+- [x] La mention « tours écartés » disparaissait à la fin de la réponse.
+- [x] Fenêtre « Agent » trop haute : bouton d'enregistrement hors écran.
+
+**Validation :** 84 tests OK · build OK · lint sans erreur · essai navigateur (`lfm3:fast`, `OLLAMA_NUM_CTX=2048`, copie de la base) : création d'agent avec 2 outils, diff, approbation, fichier modifié, tours écartés affichés.
+
+## Restant
+
+- [ ] Liste des conversations : les titres longs sont coupés sans « … » (débordement du `ScrollArea`).
+- [ ] Réponse vide du modèle : rien n'est affiché ni enregistré. Vu une fois à l'essai, cause non déterminée.

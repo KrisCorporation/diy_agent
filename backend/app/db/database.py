@@ -64,7 +64,8 @@ class Agent(Base):
     system_prompt: Mapped[str] = mapped_column(Text, default="")
     provider: Mapped[str] = mapped_column(Text, default="ollama")
     model: Mapped[str] = mapped_column(Text, default="")
-    temperature: Mapped[float] = mapped_column(default=0.7)
+    # None = the model's own (Modelfile)
+    temperature: Mapped[float | None] = mapped_column(nullable=True)
     # JSON: "null" = every tool, "[]" = no tool, '["a","b"]' = those tools
     tools: Mapped[str] = mapped_column(Text, default="null")
     workspace: Mapped[str] = mapped_column(Text, default="")  # Default workspace path
@@ -133,7 +134,7 @@ def init_db() -> None:
 
 
 # Migration versions, tracked via PRAGMA user_version
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 
 def _migrate() -> None:
@@ -150,8 +151,40 @@ def _migrate() -> None:
             conn.execute(
                 text("UPDATE agents SET tools = 'null' WHERE tools = '[]' OR tools IS NULL OR tools = ''")
             )
-            conn.exec_driver_sql(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+            conn.exec_driver_sql("PRAGMA user_version = 1")
             conn.commit()
+
+    if version < _SCHEMA_VERSION:
+        _allow_null_temperature()
+
+
+def _allow_null_temperature() -> None:
+    """v2: agents.temperature becomes nullable. Existing values are kept.
+
+    SQLite cannot drop NOT NULL in place: the column is copied into a new one,
+    in one transaction.
+    """
+    raw = engine.raw_connection()
+    try:
+        sqlite = raw.driver_connection
+        columns = sqlite.execute("PRAGMA table_info(agents)").fetchall()
+        not_null = any(c[1] == "temperature" and c[3] for c in columns)
+        script = ["BEGIN"]
+        if not_null:
+            script += [
+                "ALTER TABLE agents ADD COLUMN temperature_new FLOAT",
+                "UPDATE agents SET temperature_new = temperature",
+                "ALTER TABLE agents DROP COLUMN temperature",
+                "ALTER TABLE agents RENAME COLUMN temperature_new TO temperature",
+            ]
+        script += [f"PRAGMA user_version = {_SCHEMA_VERSION}", "COMMIT"]
+        try:
+            sqlite.executescript(";".join(script))
+        except Exception:
+            sqlite.rollback()
+            raise
+    finally:
+        raw.close()
 
 
 def get_db():

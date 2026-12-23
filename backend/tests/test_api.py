@@ -34,6 +34,24 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(client.put("/api/settings", json=payload).status_code, 422)
 
 
+class AgentTemperatureTest(unittest.TestCase):
+    def test_null_zero_and_absent_are_distinct(self):
+        response = client.post("/api/agents/", json={"name": "temperature-test"})
+        self.assertEqual(response.status_code, 200, response.text)
+        agent = response.json()
+        self.addCleanup(client.delete, f"/api/agents/{agent['id']}")
+        self.assertIsNone(agent["temperature"])
+
+        def update(payload):
+            response = client.put(f"/api/agents/{agent['id']}", json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        self.assertEqual(update({"temperature": 0.0})["temperature"], 0.0)
+        self.assertEqual(update({"model": "other"})["temperature"], 0.0)
+        self.assertIsNone(update({"temperature": None})["temperature"])
+
+
 class ChatTest(unittest.TestCase):
     def chat(self, llm, **body):
         def create(**kwargs):

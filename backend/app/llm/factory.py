@@ -8,7 +8,7 @@ from app.core.config import get_settings
 def create_chat_model(
     provider: str | None = None,
     model: str | None = None,
-    temperature: float = 0.7,
+    temperature: float | None = None,
     streaming: bool = True,
     reasoning: bool | None = None,
 ) -> BaseChatModel:
@@ -17,7 +17,7 @@ def create_chat_model(
     Args:
         provider: Override provider ("ollama" or "mistral"). Uses settings if None.
         model: Override model name. Uses settings default if None.
-        temperature: Model temperature (0.0 - 1.0).
+        temperature: Model temperature (0.0 - 1.0). None = the model's own.
         streaming: Enable streaming responses.
         reasoning: Enable reasoning/thinking mode (supported models only).
             True separates reasoning into additional_kwargs['reasoning_content'].
@@ -31,16 +31,16 @@ def create_chat_model(
     if provider == "ollama":
         from langchain_ollama import ChatOllama
 
-        # Only pass num_ctx when explicitly configured; otherwise Ollama uses
-        # the model's Modelfile value.
+        # Leave unset options out so Ollama uses the Modelfile values.
         kwargs: dict = {}
+        if temperature is not None:
+            kwargs["temperature"] = temperature
         if settings.ollama_num_ctx:
             kwargs["num_ctx"] = settings.ollama_num_ctx
 
         return ChatOllama(
             base_url=settings.ollama_base_url,
             model=model or settings.ollama_model,
-            temperature=temperature,
             streaming=streaming,
             reasoning=reasoning,
             **kwargs,
@@ -55,12 +55,18 @@ def create_chat_model(
                 "Add it to your .env file or switch to Ollama provider."
             )
 
-        return ChatMistralAI(
+        llm = ChatMistralAI(
             api_key=settings.mistral_api_key,
             model=model or settings.mistral_model,
-            temperature=temperature,
             streaming=streaming,
+            **({} if temperature is None else {"temperature": temperature}),
         )
+        if temperature is None:
+            # ChatMistralAI defaults to 0.7 and rejects None at construction.
+            # Clearing it afterwards makes _default_params omit the request key,
+            # leaving the temperature to the API/model default.
+            llm = llm.model_copy(update={"temperature": None})
+        return llm
 
     else:
         raise ValueError(f"Unknown provider: {provider}. Use 'ollama' or 'mistral'.")

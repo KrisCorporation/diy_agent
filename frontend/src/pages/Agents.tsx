@@ -4,6 +4,7 @@ import { api, type Agent, type AgentCreate, type Tool } from "@/lib/api";
 import { FolderBrowser } from "@/components/folder-browser";
 import { ToolsField } from "@/components/agents/tools-field";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,7 +31,7 @@ const emptyAgent: AgentCreate = {
   system_prompt: "",
   provider: "ollama",
   model: "",
-  temperature: 0.7,
+  temperature: null, // null = the model's own
   tools: null, // null = every tool (default for a new agent)
   workspace: "",
 };
@@ -128,7 +129,7 @@ export function AgentsPage() {
                 New Agent
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-w-2xl">
+            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
               <DialogHeader>
                 <DialogTitle>
                   {editingAgent ? "Edit Agent" : "Create Agent"}
@@ -235,10 +236,23 @@ export function AgentsPage() {
 
                 <div className="space-y-2">
                   <label className="text-sm font-medium">
-                    Temperature: {formData.temperature}
+                    Temperature: {formData.temperature ?? "celle du modèle"}
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={formData.temperature == null}
+                      onCheckedChange={(checked) =>
+                        setFormData({
+                          ...formData,
+                          temperature: checked ? null : 0.7,
+                        })
+                      }
+                    />
+                    Utiliser celle du modèle
                   </label>
                   <Slider
-                    value={[formData.temperature || 0.7]}
+                    disabled={formData.temperature == null}
+                    value={[formData.temperature ?? 0.7]}
                     onValueChange={([value]) =>
                       setFormData({ ...formData, temperature: value })
                     }
@@ -318,7 +332,7 @@ export function AgentsPage() {
                     <Badge variant="secondary">{agent.provider}</Badge>
                     <Badge variant="outline">{agent.model || "default"}</Badge>
                     <Badge variant="outline">
-                      temp: {agent.temperature}
+                      temp: {agent.temperature ?? "modèle"}
                     </Badge>
                     {agent.workspace && (
                       <Badge variant="outline" className="gap-1 max-w-full">

@@ -22,7 +22,7 @@ class AgentCreate(BaseModel):
     system_prompt: str = ""
     provider: str = "ollama"
     model: str = ""
-    temperature: float = 0.7
+    temperature: float | None = None  # None = the model's own
     tools: list[str] | None = None
     workspace: str = ""
 
@@ -49,7 +49,7 @@ class AgentResponse(BaseModel):
     system_prompt: str
     provider: str
     model: str
-    temperature: float
+    temperature: float | None
     tools: list[str] | None  # None = every tool, [] = no tool
     workspace: str
     created_at: str
@@ -134,7 +134,7 @@ async def update_agent(
         agent.provider = payload.provider
     if payload.model is not None:
         agent.model = payload.model
-    if payload.temperature is not None:
+    if "temperature" in payload.model_fields_set:
         agent.temperature = payload.temperature
     # Distinguish "field absent" (don't change) from explicit null (= every tool)
     # and [] (= no tool) via model_fields_set.

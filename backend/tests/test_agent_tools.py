@@ -80,7 +80,7 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self._tools_of(legacy_id), "null")
         with engine.connect() as conn:
             version = conn.exec_driver_sql("PRAGMA user_version").scalar()
-        self.assertEqual(version, 1)
+        self.assertEqual(version, 2)
 
     def test_migration_is_idempotent(self):
         self._set_version(0)
