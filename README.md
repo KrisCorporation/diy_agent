@@ -34,7 +34,7 @@ Construit avec **FastAPI + LangChain** côté backend et **Vite + React + shadcn
 ### Gestion du contexte
 - **Fenêtre détectée automatiquement** : `OLLAMA_NUM_CTX` (override) > `num_ctx` du Modelfile Ollama (`POST /api/show`) > 4096 par défaut, mise en cache
 - **Budget** = fenêtre − réserve réponse (25 %) − system prompt − contexte RAG − schémas des outils
-- **Troncature par tours entiers** : les plus anciens d'abord, jamais un appel d'outil séparé de son résultat ; les vieux résultats d'outil sont raccourcis avant de supprimer des tours
+- **Troncature par tours entiers** : les plus anciens d'abord, jamais un appel d'outil séparé de son résultat ; les vieux résultats d'outil sont raccourcis avant de supprimer des tours, ceux du tour courant seulement à la mesure de la place restante
 - Appliquée **à chaque appel LLM** dans la boucle (les résultats d'outil s'accumulent pendant le tour)
 - **Event SSE `usage`** : estimation avant l'appel (~4 car/token) + tokens réels après (`usage_metadata`)
 - **Indicateur de remplissage** dans la barre de saisie + mention des tours écartés / résultats raccourcis
@@ -51,7 +51,7 @@ Construit avec **FastAPI + LangChain** côté backend et **Vite + React + shadcn
 - Tools **workspace sandboxés** : `bash`, `read_file`, `write_file`, `edit_file`, `list_files`
 - **`edit_file(path, old_text, new_text)`** : remplacement ciblé (`old_text` doit apparaître **exactement une fois**)
 - **Demandes d'approbation** pour les outils sensibles (`bash`, `write_file`, `edit_file`, tous les outils MCP externes) : le stream se met en pause, UI Approve/Deny, timeout 120s
-- **Diff à l'approbation** : pour `edit_file`/`write_file`, un diff unifié (coloré via Shiki) est calculé **sans écrire** et affiché au-dessus des boutons ; une **empreinte** du fichier est revérifiée entre l'aperçu et l'écriture (refus si changement entre-temps) ; si la modification est impossible, l'erreur part au modèle **sans** approbation
+- **Diff à l'approbation** : pour `edit_file`/`write_file`, un diff unifié (coloré via Shiki) est calculé **sans écrire** et affiché au-dessus des boutons ; une **empreinte** du fichier est revérifiée entre l'aperçu et l'écriture (refus si changement entre-temps) ; si la modification est impossible, l'erreur part au modèle **sans** approbation ; les fins de ligne (CRLF) sont conservées
 - Page **Tools** : exploration et test d'exécution de tous les tools (locaux + MCP)
 
 ### Workspaces
@@ -63,10 +63,19 @@ Construit avec **FastAPI + LangChain** côté backend et **Vite + React + shadcn
 - Propagation aux tools par **ContextVar** (task-local asyncio)
 
 ### Agents
-- CRUD complet : nom, description, system prompt, provider, modèle, température, workspace par défaut
+- CRUD complet : nom, description, system prompt, provider, modèle, température (vide = celle du modèle, par défaut), workspace par défaut
 - **Duplication** d'agent en un clic
 - Sélecteur d'agent dans le header du chat
 - **Outils par agent** : `null` = tous, `[]` = aucun, `["a","b"]` = ceux-là. Sélecteur à cases à cocher groupées par source (local/MCP) dans la page Agents, repère ⚠ sur les outils soumis à approbation, tools indisponibles (serveur MCP éteint) signalés sans être effacés. Migration unique des anciens `"[]"` vers `"null"` (PRAGMA user_version)
+
+### Sous-agents (délégation)
+- Outil **`delegate(task, context)`** : l'agent parent confie une sous-tâche à un sous-agent autonome
+- Le runner **intercepte** l'appel et lance une boucle agent **récursive** (`run_agent_stream` avec `depth+1`)
+- **Events imbriqués streamés en direct** : `subagent_start` / `subagent_event` / `subagent_end` (avec `duration_ms`)
+- Sous-agent en **lecture seule** (`read_file`, `list_files`, `calculate`…) — pas de bash/écriture
+- **Profondeur limitée** (`MAX_DEPTH = 1`) : un sous-agent ne peut pas déléguer à son tour
+- Frontend : composant **SubagentPart** (pattern AI Elements) — ligne repliable « Ran sub-agent » + durée, tâche, **trace imbriquée récursive** (réutilise `PartsTrace`), résultat
+- Le résultat est réinjecté dans la conversation parente (ToolMessage) et persisté
 
 ### Mémoire / RAG
 - **ChromaDB** + embeddings Ollama

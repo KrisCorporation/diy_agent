@@ -8,6 +8,7 @@ import {
   Loader2Icon,
   ShieldAlertIcon,
   TerminalIcon,
+  UsersIcon,
   WrenchIcon,
   XCircleIcon,
 } from "lucide-react"
@@ -17,6 +18,7 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceDescription,
   TraceIcon,
   TraceLine,
   TraceTitle,
@@ -341,6 +343,69 @@ function SourcesPart({
 // PartsTrace — renders ordered parts as a chronological trace
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// SubagentPart — a delegated sub-agent run (shadcn Subagent pattern).
+// A collapsible line; open it for the task, the nested tool calls and result.
+// ---------------------------------------------------------------------------
+
+function SubagentPart({
+  part,
+  streaming,
+  onApprove,
+  onDeny,
+}: {
+  part: Extract<Part, { type: "subagent" }>
+  streaming?: boolean
+  onApprove?: (approvalId: string) => void
+  onDeny?: (approvalId: string) => void
+}) {
+  const running = part.status === "running"
+  const isLive = running && streaming
+
+  return (
+    <TraceCollapsible defaultOpen={running}>
+      <TraceCollapsibleTrigger>
+        <TraceLine status={isLive ? "running" : undefined}>
+          <TraceIcon>
+            {running ? (
+              <Loader2Icon className="animate-spin" />
+            ) : (
+              <UsersIcon />
+            )}
+          </TraceIcon>
+          <TraceTitle>
+            {running ? "Running sub-agent…" : "Ran sub-agent"}
+          </TraceTitle>
+          {part.duration_ms != null && (
+            <TraceDescription>
+              {(part.duration_ms / 1000).toFixed(1)}s
+            </TraceDescription>
+          )}
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent className="flex flex-col gap-2">
+        {part.task && (
+          <p className="text-xs text-muted-foreground italic border-l-2 pl-2">
+            « {part.task} »
+          </p>
+        )}
+        {/* Nested trace of the sub-agent's own reasoning / tool calls */}
+        {part.parts.length > 0 && (
+          <PartsTrace
+            parts={part.parts}
+            streaming={isLive}
+            onApprove={onApprove}
+            onDeny={onDeny}
+          />
+        )}
+        {part.result && !running && (
+          <p className="text-sm whitespace-pre-wrap">{part.result}</p>
+        )}
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  )
+}
+
 export function PartsTrace({
   parts,
   streaming,
@@ -377,6 +442,16 @@ export function PartsTrace({
         <ToolPart
           key={part.id || i}
           part={part}
+          onApprove={onApprove}
+          onDeny={onDeny}
+        />
+      )
+    } else if (part.type === "subagent") {
+      items.push(
+        <SubagentPart
+          key={part.id || i}
+          part={part}
+          streaming={streaming}
           onApprove={onApprove}
           onDeny={onDeny}
         />

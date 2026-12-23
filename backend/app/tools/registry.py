@@ -7,6 +7,7 @@ from typing import Any
 from langchain_core.tools import BaseTool, tool
 
 from app.tools.calculator import evaluate
+from app.tools.preview import apply_edit, read_exact
 from app.tools.workspace import (
     get_workspace,
     missing_workspace_error,
@@ -108,7 +109,7 @@ def write_file(path: str, content: str) -> str:
     try:
         file_path = resolve_in_workspace(path)
         file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_text(content)
+        file_path.write_text(content, newline="")
         return f"Wrote {len(content)} characters to {path}"
     except ValueError as e:
         return f"Blocked: {e}"
@@ -129,18 +130,34 @@ def edit_file(path: str, old_text: str, new_text: str) -> str:
         file_path = resolve_in_workspace(path)
         if not file_path.is_file():
             return f"Error: not a file: {path}"
-        content = file_path.read_text()
-        count = content.count(old_text)
-        if count == 0:
-            return f"Error: old_text not found in {path}"
-        if count > 1:
-            return f"Error: old_text appears {count} times in {path}; expected exactly one"
-        file_path.write_text(content.replace(old_text, new_text, 1))
+        content = read_exact(file_path)
+        try:
+            new_content = apply_edit(content, path, old_text, new_text)
+        except ValueError as e:
+            return str(e)
+        file_path.write_text(new_content, newline="")
         return f"Edited {path}"
     except ValueError as e:
         return f"Blocked: {e}"
     except Exception as e:
         return f"Error editing file: {e}"
+
+
+@tool
+def delegate(task: str, context: str = "") -> str:
+    """Delegate a focused sub-task to a sub-agent that works independently and reports back.
+
+    Use this to isolate a sub-problem (research, analysis, file exploration)
+    so the main agent stays focused. The sub-agent has read-only tools and
+    cannot delegate further.
+
+    Args:
+        task: The precise sub-task to delegate (be specific)
+        context: Optional background information for the sub-agent
+    """
+    # Intercepted by the runner, which runs a nested agent loop and streams
+    # the sub-agent's events. This body only runs if executed directly.
+    return "Error: 'delegate' is only available during an agent run"
 
 
 @tool
@@ -187,6 +204,7 @@ _local_tools: list[BaseTool] = [
     read_file,
     write_file,
     edit_file,
+    delegate,
     list_files,
 ]
 _mcp_tools: list[BaseTool] = []

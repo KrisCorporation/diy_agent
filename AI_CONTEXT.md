@@ -93,7 +93,7 @@ Résolution du path effectif (`_resolve_workspace` dans `api/chat.py`) :
 Table `workspaces` (id, name, path). `conversations.workspace_id` → FK. Un chat hérite du dossier de son workspace. Le frontend a un `WorkspaceProvider` (context React, localStorage pour l'actif) et un `WorkspaceSwitcher` dans la sidebar. C'est le modèle principal ; l'override par conversation est un usage avancé.
 
 ### 4.5 Approbations outils sensibles
-`bash`, `write_file` et **tous les outils MCP externes** demandent une approbation. Le runner émet `approval_request` puis attend un `asyncio.Event` (timeout 120s). Le frontend poste la décision sur `POST /api/chat/approve/{id}`. `POST /api/tools/execute` exige `confirmed: true` pour ces mêmes outils.
+`bash`, `write_file`, `edit_file` et **tous les outils MCP externes** demandent une approbation. Le runner émet `approval_request` puis attend un `asyncio.Event` (timeout 120s). Le frontend poste la décision sur `POST /api/chat/approve/{id}`. `POST /api/tools/execute` exige `confirmed: true` pour ces mêmes outils.
 
 ### 4.6 Isolation
 - `bash` passe par `tools/sandbox_exec.py` (Landlock + seccomp, stdlib seule). bubblewrap ne fonctionne pas sur la machine de dev (AppArmor). Échec d'isolation = commande non exécutée. **Ne pas** revenir à un filtrage de la commande par regex.
@@ -107,10 +107,10 @@ Table `workspaces` (id, name, path). `conversations.workspace_id` → FK. Un cha
 - Conversion via `langchain.mcp.as_langchain_tool` (officiel, beta — warning silencé).
 
 ### 4.8 Gestion du contexte (chantier 1)
-- `llm/context.py` : `get_context_window` (override `OLLAMA_NUM_CTX` > Modelfile `num_ctx` via `POST /api/show` > 4096, cached lru_cache), `estimate_tokens` (~4 car/token), `compute_budget` (fenêtre − 25% réserve − system − tools), `fit_messages_to_budget`.
-- `fit_messages_to_budget` groupe les messages en **tours** (un tour commence à chaque HumanMessage) : un appel d'outil et son résultat sont toujours dans le même tour, jamais séparés. Étapes : raccourcir les vieux ToolMessage → supprimer les tours les plus anciens (jamais le dernier) → flag `oversized` si le dernier tour seul dépasse.
+- `llm/context.py` : `get_context_window` (override `OLLAMA_NUM_CTX` > Modelfile `num_ctx` via `POST /api/show` > 4096 ; seuls les succès sont mis en cache), `estimate_tokens` (~4 car/token), `compute_budget` (fenêtre − 25% réserve − system − tools), `fit_messages_to_budget`.
+- `fit_messages_to_budget` groupe les messages en **tours** (un tour commence à chaque HumanMessage) : un appel d'outil et son résultat sont toujours dans le même tour, jamais séparés. Étapes : raccourcir les vieux ToolMessage → supprimer les tours les plus anciens (jamais le dernier) → réduire les résultats du tour courant à la place restante → flag `oversized`. La longueur d'origine est gardée dans `additional_kwargs["original_length"]`.
 - Le runner sépare `system_messages` (jamais tronqué, tokens déjà soustraits du budget) et `conversation` (tronquable). Troncature **avant chaque `astream`** car les résultats d'outil s'accumulent.
-- Events SSE `usage` : `phase:"before"` (estimated_input_tokens, dropped_turns, shortened_tools) et `phase:"after"` (input/output tokens réels via `usage_metadata`).
+- Events SSE `usage` : `phase:"before"` (estimated_input_tokens) et `phase:"after"` (input/output tokens réels via `usage_metadata`). Les deux portent `dropped_turns` et `shortened_tools`, **cumulés sur le tour** (le frontend remplace l'objet à chaque event).
 - Frontend : `ContextIndicator` dans le Composer (barre de remplissage + tours écartés), état `usage` dans `useChat`.
 - `ollama_num_ctx` a un validator pydantic : `""` dans .env → `None` (sinon erreur de parsing int).
 
@@ -124,13 +124,23 @@ Table `workspaces` (id, name, path). `conversations.workspace_id` → FK. Un cha
 
 ### 4.10 edit_file + diff à l'approbation (chantier 3)
 - `tools/registry.py` : tool `edit_file(path, old_text, new_text)` — `old_text` doit apparaître **exactement une fois** (0 → erreur, >1 → erreur). Ajouté à `_local_tools` et `_requires_approval`.
-- `tools/preview.py` : `preview_call(name, args)` calcule le diff unifié (`difflib.unified_diff`, tronqué à 6000 car) et une **empreinte SHA256** du fichier, **sans écrire**. Retourne `{diff, fingerprint, error}` ; `error` si modification impossible. `verify_unchanged(name, args, fingerprint)` re-vérifie l'empreinte.
+- `tools/preview.py` : `preview_call(name, args)` valide les arguments, calcule le diff unifié (tronqué à 50 000 car) et une **empreinte SHA256** du fichier, **sans écrire**. Retourne `{diff, fingerprint, error}` ; `error` si modification impossible. `apply_edit` est partagé avec l'outil `edit_file` (fins de ligne CRLF conservées). `verify_unchanged(name, args, fingerprint)` re-vérifie l'empreinte.
 - Runner : avant l'approbation d'un tool fichier, appelle `preview_call`. Si `error` → renvoie l'erreur au modèle **sans** approval_request. Sinon attache `diff` à l'event `approval_request` et stocke `fingerprint` sur le `PendingApproval`. Après approbation, `verify_unchanged` → si le fichier a changé, refuse l'écriture.
 - `agents/parts.py` : l'event `approval_request` persiste le `diff` dans le part tool.
 - Frontend : `diff` transporté dans `StreamEvent`/`Part`/`applyEvent`, affiché dans `ToolPart` via `DiffView` (Shiki langue `diff`) au-dessus des boutons Approve/Deny.
 - Page Tools : `edit_file` passe par la confirmation existante (flag `requires_approval`).
 
-### 4.11 RAG câblé dans le chat
+### 4.11 Température
+`agents.temperature` est nullable : `null` = celle du modèle (Modelfile), valeur par défaut des nouveaux agents. La factory ne passe `temperature` que si elle est définie. Migration v2 (`_allow_null_temperature`) : les agents existants gardent leur valeur.
+
+### 4.12 Sous-agents / délégation
+- Outil `delegate(task, context)` enregistré dans `tools/registry.py` (pour que le LLM le voie), mais **intercepté par le runner** (jamais exécuté via `execute_tool`).
+- `runner.py` : constantes `DELEGATE_TOOL`, `MAX_DEPTH=1`, `SUBAGENT_SYSTEM_PROMPT`, `SUBAGENT_TOOL_NAMES` (lecture seule). Paramètre `depth` ; à `depth >= MAX_DEPTH` le tool delegate est retiré des tools liés.
+- À la réception d'un call `delegate` : le runner lance un **`run_agent_stream` récursif** (depth+1) et ré-émet chaque event imbriqué enveloppé dans `subagent_event {subagent_id, event}`. `subagent_start`/`subagent_end` (avec `duration_ms`) encadrent. Le résultat (texte accumulé) est réinjecté via `ToolMessage` dans la conversation parente.
+- `agents/parts.py` : persiste un part `subagent` {id, call_id, task, status, parts[], result, duration_ms} ; `_add_nested` applique les events imbriqués récursivement ; `to_history` reconstruit un part subagent en call `delegate` + ToolMessage résultat.
+- Frontend : type `Part` récursif `subagent` (parts: Part[]), events `subagent_*` dans `StreamEvent`, `applyEvent` récursif dans `lib/parts.ts`, composant `SubagentPart` (Trace repliable + `PartsTrace` récursif + durée). Casse : les champs de parts sont en **snake_case** (`duration_ms`, pas `durationMs`) pour correspondre au JSON persisté.
+
+### 4.13 RAG câblé dans le chat
 Avant chaque réponse (si `use_rag`), `_retrieve_rag_context()` cherche top-3 dans ChromaDB, émet un event `sources`, et injecte le contexte dans le system prompt. Le frontend affiche un part `sources` collapsible.
 
 ---
@@ -138,11 +148,11 @@ Avant chaque réponse (si `use_rag`), `_retrieve_rag_context()` cherche top-3 da
 ## 5. Modèle de données (SQLite)
 
 - `workspaces` : id, name (unique), path, timestamps
-- `agents` : id, name, description, system_prompt, provider, model, temperature, tools (JSON), workspace (défaut), timestamps
+- `agents` : id, name, description, system_prompt, provider, model, temperature (nullable), tools (JSON), workspace (défaut), timestamps
 - `conversations` : id, agent_id (FK), workspace_id (FK, nullable), title, workspace (override texte), timestamps
 - `messages` : id, conversation_id (FK), role, content, reasoning, tool_calls (JSON), parts (JSON ordonné), created_at
 
-Le schéma est recréé par `init_db()` au startup. **En dev, supprimer `data/diy_agent.db` pour reset** (pas de migrations).
+Le schéma est créé par `init_db()` au startup, puis `_migrate()` applique les migrations versionnées (`PRAGMA user_version`, version actuelle : 2). Toute évolution de colonne existante demande une nouvelle version.
 
 ---
 
@@ -183,8 +193,8 @@ Données de démo : `backend/data/sandbox.db` (blog), `backend/workspace/` (note
 - `/proc` lisible dans la sandbox, pas de limite mémoire/CPU
 - RAG sans seuil de pertinence (les 3 premiers résultats sont toujours injectés)
 - Changer de modèle d'embedding impose de vider la collection (dimensions différentes)
-- Historique envoyé au LLM sans troncature
+- Ne pas mettre `DialogContent` en `max-w-*` sans préfixe `sm:` (le composant impose `sm:max-w-sm`)
 - `langchain.mcp` beta
-- Pas de migrations DB (reset = supprimer le fichier)
+- Migrations DB écrites à la main (pas d'Alembic)
 - Pas de tests frontend
-- Pistes : migrations Alembic, sélection des outils par agent dans l'UI
+- Pistes : résumé des anciens tours, seuil de pertinence RAG

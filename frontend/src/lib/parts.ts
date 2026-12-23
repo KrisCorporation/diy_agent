@@ -1,6 +1,17 @@
 import type { Message, Part, StreamEvent } from "@/lib/api";
 
 type ToolPart = Extract<Part, { type: "tool" }>;
+type SubagentPart = Extract<Part, { type: "subagent" }>;
+
+function updateSubagent(
+  parts: Part[],
+  subagentId: string,
+  updates: Partial<SubagentPart>
+): Part[] {
+  return parts.map((p) =>
+    p.type === "subagent" && p.id === subagentId ? { ...p, ...updates } : p
+  );
+}
 
 function append(parts: Part[], type: "text" | "reasoning", content: string): Part[] {
   const last = parts[parts.length - 1];
@@ -42,6 +53,30 @@ export function applyEvent(parts: Part[], event: StreamEvent): Part[] {
       return updateTool(parts, (p) => p.id === event.id, {
         status: event.denied ? "denied" : "done",
         result: event.result,
+      });
+    case "subagent_start":
+      return [
+        ...parts,
+        {
+          type: "subagent",
+          id: event.subagent_id,
+          task: event.task,
+          status: "running",
+          parts: [],
+        },
+      ];
+    case "subagent_event":
+      // Recurse: apply the nested event to the sub-agent's own parts list
+      return parts.map((p) =>
+        p.type === "subagent" && p.id === event.subagent_id
+          ? { ...p, parts: applyEvent(p.parts, event.event) }
+          : p
+      );
+    case "subagent_end":
+      return updateSubagent(parts, event.subagent_id, {
+        status: "done",
+        result: event.result,
+        ...(event.duration_ms != null ? { duration_ms: event.duration_ms } : {}),
       });
     default:
       return parts;

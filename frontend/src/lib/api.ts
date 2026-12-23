@@ -21,6 +21,15 @@ export type Part =
       result?: string;
       approval_id?: string;
       diff?: string;
+    }
+  | {
+      type: "subagent";
+      id: string;
+      task: string;
+      status: "running" | "done";
+      parts: Part[]; // nested trace of the sub-agent run
+      result?: string;
+      duration_ms?: number;
     };
 
 export interface Message {
@@ -52,6 +61,9 @@ export type StreamEvent =
   | { type: "tool_call"; name: string; args: Record<string, unknown>; id: string }
   | { type: "approval_request"; approval_id: string; id: string; diff?: string }
   | { type: "tool_result"; id: string; result: string; denied: boolean }
+  | { type: "subagent_start"; subagent_id: string; task: string; id: string }
+  | { type: "subagent_event"; subagent_id: string; event: StreamEvent }
+  | { type: "subagent_end"; subagent_id: string; result: string; duration_ms?: number }
   | ({ type: "usage" } & UsageInfo)
   | {
       type: "done";
@@ -105,7 +117,7 @@ export interface Agent {
   system_prompt: string;
   provider: string;
   model: string;
-  temperature: number;
+  temperature: number | null; // null = the model's own
   tools: string[] | null; // null = every tool, [] = no tool
   workspace: string;
   created_at: string;
@@ -118,7 +130,7 @@ export interface AgentCreate {
   system_prompt?: string;
   provider?: string;
   model?: string;
-  temperature?: number;
+  temperature?: number | null;
   tools?: string[] | null; // null = every tool, [] = no tool
   workspace?: string;
 }

@@ -1,6 +1,7 @@
 """Agent loop: stream the LLM, execute its tool calls, stream again."""
 
 import json
+import time
 import uuid
 from typing import Any, AsyncGenerator
 
@@ -34,6 +35,23 @@ MAX_TOOL_ITERATIONS = 10
 # Max characters of a tool result sent back to the LLM
 MAX_RESULT_CHARS = 20_000
 
+# Sub-agent delegation
+DELEGATE_TOOL = "delegate"
+MAX_DEPTH = 1  # sub-agents cannot delegate further
+SUBAGENT_SYSTEM_PROMPT = (
+    "You are a focused sub-agent. Complete the specific sub-task given to you "
+    "using the available read-only tools, then report your findings concisely. "
+    "You cannot delegate further."
+)
+# Read-only toolset for sub-agents (no bash / write / edit)
+SUBAGENT_TOOL_NAMES = [
+    "read_file",
+    "list_files",
+    "calculate",
+    "get_current_time",
+    "get_weather",
+]
+
 
 def _collect_tool_call(pending: dict[Any, dict], chunk: dict) -> None:
     """Accumulate one streamed tool call fragment."""
@@ -64,18 +82,20 @@ async def run_agent_stream(
     system_prompt: str = "",
     history: list[BaseMessage] | None = None,
     tool_names: list[str] | None = None,
-    temperature: float = 0.7,
+    temperature: float | None = None,
     reasoning: bool | None = None,
     workspace: str = "",
     context_window: int | None = None,
+    depth: int = 0,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run the agent, yielding events as they happen.
 
     Events: token, reasoning, tool_call, approval_request, tool_result,
-    usage, error.
+    usage, subagent_start, subagent_event, subagent_end, error.
     tool_names: None = every tool, [] = no tool.
     context_window: when set, the conversation is truncated to fit the model's
     context window (whole turns, tool call/result pairs kept together).
+    depth: delegation depth; at MAX_DEPTH the delegate tool is unavailable.
     """
     try:
         set_workspace(workspace)
@@ -90,6 +110,9 @@ async def run_agent_stream(
         tools = get_available_tools()
         if tool_names is not None:
             tools = [t for t in tools if t.name in tool_names]
+        # At max depth, a sub-agent cannot delegate further
+        if depth >= MAX_DEPTH:
+            tools = [t for t in tools if t.name != DELEGATE_TOOL]
         allowed = {t.name for t in tools}
         if tools:
             llm = llm.bind_tools(tools)
@@ -114,10 +137,12 @@ async def run_agent_stream(
                 tool_schemas_tokens=tools_tokens,
             )
 
+        # Totals for the whole turn: every "usage" event carries them
+        dropped_turns = shortened_tools = 0
+
         for _ in range(MAX_TOOL_ITERATIONS):
             # Fit the conversation into the context budget before each call.
             # Tool results accumulate during the turn, so this runs every loop.
-            truncated = None
             if context_window:
                 conversation, truncated = fit_messages_to_budget(conversation, budget)
                 if truncated["oversized"]:
@@ -129,6 +154,8 @@ async def run_agent_stream(
                         ),
                     }
                     return
+                dropped_turns += truncated["dropped_turns"]
+                shortened_tools += truncated["shortened_tools"]
 
             messages = system_messages + conversation
 
@@ -141,8 +168,8 @@ async def run_agent_stream(
                     "context_window": context_window,
                     "budget": budget,
                     "estimated_input_tokens": messages_tokens(messages) + tools_tokens,
-                    "dropped_turns": truncated["dropped_turns"],
-                    "shortened_tools": truncated["shortened_tools"],
+                    "dropped_turns": dropped_turns,
+                    "shortened_tools": shortened_tools,
                 }
 
             answer = ""
@@ -181,6 +208,8 @@ async def run_agent_stream(
                     "input_tokens": real_usage.get("input_tokens"),
                     "output_tokens": real_usage.get("output_tokens"),
                     "total_tokens": real_usage.get("total_tokens"),
+                    "dropped_turns": dropped_turns,
+                    "shortened_tools": shortened_tools,
                 }
 
             tool_calls = [
@@ -198,6 +227,73 @@ async def run_agent_stream(
             conversation.append(AIMessage(content=answer, tool_calls=tool_calls))
 
             for call in tool_calls:
+                # Sub-agent delegation: run a nested agent loop and stream its
+                # events (wrapped with the subagent_id) so the UI can render a
+                # live nested trace. The result is fed back to the parent.
+                if call["name"] == DELEGATE_TOOL:
+                    if call["name"] not in allowed:
+                        result = f"Error: tool not available: {DELEGATE_TOOL} (max depth reached)"
+                        yield {
+                            "type": "tool_result",
+                            "name": call["name"],
+                            "result": result,
+                            "id": call["id"],
+                            "denied": False,
+                        }
+                        conversation.append(
+                            ToolMessage(content=result, tool_call_id=call["id"])
+                        )
+                        continue
+
+                    subagent_id = uuid.uuid4().hex[:9]
+                    task = str(call["args"].get("task", ""))
+                    sub_context = str(call["args"].get("context", ""))
+                    sub_started = time.time()
+                    yield {
+                        "type": "subagent_start",
+                        "subagent_id": subagent_id,
+                        "task": task,
+                        "id": call["id"],
+                    }
+                    sub_result = ""
+                    sub_system = SUBAGENT_SYSTEM_PROMPT + (
+                        f"\n\nContext:\n{sub_context}" if sub_context else ""
+                    )
+                    async for ev in run_agent_stream(
+                        message=task or sub_context,
+                        provider=provider,
+                        model=model,
+                        system_prompt=sub_system,
+                        tool_names=SUBAGENT_TOOL_NAMES,
+                        temperature=temperature,
+                        reasoning=reasoning,
+                        workspace=workspace,
+                        context_window=context_window,
+                        depth=depth + 1,
+                    ):
+                        if ev["type"] == "token":
+                            sub_result += ev["content"]
+                        elif ev["type"] == "error":
+                            sub_result = f"Sub-agent error: {ev['message']}"
+                        yield {
+                            "type": "subagent_event",
+                            "subagent_id": subagent_id,
+                            "event": ev,
+                        }
+                    result = sub_result.strip() or "(no result)"
+                    yield {
+                        "type": "subagent_end",
+                        "subagent_id": subagent_id,
+                        "result": result,
+                        "duration_ms": int((time.time() - sub_started) * 1000),
+                    }
+                    conversation.append(
+                        ToolMessage(
+                            content=result[:MAX_RESULT_CHARS], tool_call_id=call["id"]
+                        )
+                    )
+                    continue
+
                 yield {"type": "tool_call", **call}
                 denied = False
                 result: Any = None
